@@ -1,0 +1,16 @@
+﻿node_modules/
+.next/
+*.tsbuildinfo
+.env*
+!.env.example
+*.db*
+*.sqlite*
+*.log
+data/
+android/out/
+*.keystore
+*.jks
+*.idsig
+design/
+next-env.d.ts
+Daybreak-source.zip
