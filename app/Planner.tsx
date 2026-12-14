@@ -126,6 +126,10 @@ const errors: Record<string, [string, string]> = {
     "Couldn’t hear that. Try typing instead.",
     "শোনা যায়নি। লিখে চেষ্টা করুন।",
   ],
+  mic_denied: [
+    "Microphone access is blocked. Allow mic permission in your browser/app and try again.",
+    "মাইক্রোফোন অনুমতি বন্ধ আছে। অনুমতি দিয়ে আবার চেষ্টা করুন।",
+  ],
   forbidden: [
     "Your role doesn’t allow this change. Ask a Parent or Owner.",
     "আপনার ভূমিকায় এই পরিবর্তনের অনুমতি নেই। অভিভাবক বা মালিককে জানান।",
@@ -282,6 +286,7 @@ export default function Planner({
   const [archivedBudget, setArchivedBudget] = useState<Budget | null>(null);
   const [scanning, setScanning] = useState<"" | "image" | "audio">("");
   const [recording, setRecording] = useState(false);
+  const [recSec, setRecSec] = useState(0);
   const [canRecord, setCanRecord] = useState(false);
   const [drafts, setDrafts] = useState<
     (ExtractedExpense & { keep: boolean })[]
@@ -1031,7 +1036,13 @@ export default function Planner({
         recorder.current = mr;
         recordChunks.current = [];
         let silenceMonitor: ReturnType<typeof setInterval> | null = null;
+        let tickTimer: ReturnType<typeof setInterval> | null = null;
         let audioCtx: AudioContext | null = null;
+        const startedAt = Date.now();
+        setRecSec(0);
+        tickTimer = setInterval(() => {
+          setRecSec(Math.floor((Date.now() - startedAt) / 1000));
+        }, 500);
         try {
           audioCtx = new AudioContext();
           const source = audioCtx.createMediaStreamSource(stream);
@@ -1050,12 +1061,12 @@ export default function Planner({
               sum += v * v;
             }
             const rms = Math.sqrt(sum / buf.length);
-            if (rms > 0.028) {
+            if (rms > 0.018) {
               heardSpeech = true;
               silentSince = 0;
-            } else if (heardSpeech) {
+            } else if (heardSpeech && Date.now() - startedAt > 1800) {
               if (!silentSince) silentSince = Date.now();
-              else if (Date.now() - silentSince > 1500) {
+              else if (Date.now() - silentSince > 1700) {
                 mr.stop();
               }
             }
@@ -1068,7 +1079,9 @@ export default function Planner({
         };
         mr.onstop = () => {
           setRecording(false);
+          setRecSec(0);
           if (silenceMonitor) clearInterval(silenceMonitor);
+          if (tickTimer) clearInterval(tickTimer);
           if (audioCtx) void audioCtx.close().catch(() => {});
           if (recordTimer.current) {
             clearTimeout(recordTimer.current);
@@ -1077,10 +1090,16 @@ export default function Planner({
           stream.getTracks().forEach((tr) => tr.stop());
           const chunks = recordChunks.current;
           recordChunks.current = [];
-          if (!chunks.length) return;
+          if (!chunks.length) {
+            setError("voice");
+            return;
+          }
           const actualMime = (mr.mimeType || mime || "audio/webm").split(";")[0];
           const blob = new Blob(chunks, { type: actualMime });
-          if (blob.size < 400) return;
+          if (blob.size < 250) {
+            setError("voice");
+            return;
+          }
           setScanning("audio");
           void blobToWavBase64(blob)
             .then((wavB64) => runExtract("audio", wavB64, "audio/wav"))
@@ -1090,7 +1109,10 @@ export default function Planner({
                 const result = String(reader.result || "");
                 const b64 = result.split(",")[1];
                 if (b64) void runExtract("audio", b64, actualMime);
-                else setScanning("");
+                else {
+                  setScanning("");
+                  setError("voice");
+                }
               };
               reader.readAsDataURL(blob);
             });
@@ -1101,8 +1123,14 @@ export default function Planner({
           if (mr.state === "recording") mr.stop();
         }, 12000);
         return;
-      } catch {
+      } catch (err) {
         setRecording(false);
+        setRecSec(0);
+        const name = err instanceof Error ? err.name : "";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          setError("mic_denied");
+          return;
+        }
       }
     }
     speech();
@@ -1754,7 +1782,10 @@ export default function Planner({
         {(recording || listen || scanning) && (
           <small className="scan-status">
             {recording
-              ? L("Listening… tap stop when done", "শুনছি… বলা শেষে বন্ধ করুন")
+              ? L(
+                  `Recording 0:${String(recSec).padStart(2, "0")} · speak naturally, tap stop when done`,
+                  `রেকর্ড হচ্ছে ০:${num(recSec).padStart(2, "০")} · বলুন, শেষে বন্ধ করুন`,
+                )
               : listen
                 ? L("Listening…", "শুনছি…")
                 : scanning === "image"

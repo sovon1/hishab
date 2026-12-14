@@ -1,6 +1,8 @@
 package app.daybreak.budget;
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.*;
@@ -8,9 +10,13 @@ import android.widget.FrameLayout;
 import java.io.*;
 
 public final class MainActivity extends Activity {
+ private static final int REQ_AUDIO = 101;
+ private static final int REQ_FILE = 102;
  private WebView view;
  private String pendingToken;
  private boolean pageReady;
+ private PermissionRequest pendingAudioReq;
+ private ValueCallback<Uri[]> pendingFileCb;
 
  private final class NativeBridge {
   @JavascriptInterface public void openExternalAuth(String url) {
@@ -58,9 +64,36 @@ public final class MainActivity extends Activity {
   WebSettings settings = view.getSettings();
   settings.setJavaScriptEnabled(true);
   settings.setDomStorageEnabled(true);
+  settings.setMediaPlaybackRequiresUserGesture(false);
   settings.setAllowFileAccess(false);
-  settings.setAllowContentAccess(false);
+  settings.setAllowContentAccess(true);
   view.addJavascriptInterface(new NativeBridge(), "HishabNative");
+  view.setWebChromeClient(new WebChromeClient() {
+   @Override public void onPermissionRequest(PermissionRequest request) {
+    runOnUiThread(() -> {
+     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+      request.grant(request.getResources());
+     } else {
+      pendingAudioReq = request;
+      requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+     }
+    });
+   }
+   @Override public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams params) {
+    if (pendingFileCb != null) pendingFileCb.onReceiveValue(null);
+    pendingFileCb = cb;
+    Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+    pick.addCategory(Intent.CATEGORY_OPENABLE);
+    pick.setType("image/*");
+    try {
+     startActivityForResult(Intent.createChooser(pick, "Select photo"), REQ_FILE);
+     return true;
+    } catch (Exception ex) {
+     pendingFileCb = null;
+     return false;
+    }
+   }
+  });
   view.setWebViewClient(new WebViewClient(){
    @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){
     Uri u = r.getUrl();
@@ -88,6 +121,23 @@ public final class MainActivity extends Activity {
   });
   handleAuthIntent(getIntent());
   view.loadUrl("https://appassets.androidplatform.net/index.html");
+ }
+
+ @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+  if (code == REQ_AUDIO && pendingAudioReq != null) {
+   PermissionRequest req = pendingAudioReq;
+   pendingAudioReq = null;
+   if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) req.grant(req.getResources());
+   else req.deny();
+  }
+ }
+
+ @Override protected void onActivityResult(int code, int result, Intent data) {
+  if (code == REQ_FILE && pendingFileCb != null) {
+   Uri[] out = (result == RESULT_OK && data != null && data.getData() != null) ? new Uri[]{data.getData()} : null;
+   pendingFileCb.onReceiveValue(out);
+   pendingFileCb = null;
+  }
  }
 
  @Override protected void onNewIntent(Intent intent) {
