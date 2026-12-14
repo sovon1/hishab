@@ -1854,3 +1854,207 @@ button.risk {
     top: 72px;
   }
 }
+
+/* Minimal spending chart animation & homepage install footer */
+.plot-wrap {
+  position: relative;
+  width: 100%;
+}
+.plot-line {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 0;
+  animation: draw-line 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.plot-area {
+  animation: fade-area 0.7s ease-out both;
+}
+.plot-anchor {
+  position: absolute;
+  pointer-events: none;
+  color: var(--accent);
+  transform: translate(-50%, -50%);
+  width: 0;
+  height: 0;
+}
+.plot-anchor.danger {
+  color: var(--danger);
+}
+.plot-pulse {
+  position: absolute;
+  left: -9px;
+  top: -9px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  opacity: 0;
+  animation: water-ring 2.8s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+.plot-boat {
+  position: absolute;
+  left: -10px;
+  top: -24px;
+  transform-origin: 50% 85%;
+  animation: boat-glide 3.2s ease-in-out infinite;
+  filter: drop-shadow(0 2px 3px color-mix(in srgb, currentColor 18%, transparent));
+}
+@media (min-width: 820px) {
+  .monthlyCol .pace-panel .plot-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin: 0 0 4px;
+  }
+  .monthlyCol .pace-panel .plot-wrap .plot {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    margin: 0;
+  }
+}
+@keyframes draw-line {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes fade-area {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.08;
+  }
+}
+@keyframes water-ring {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.45;
+  }
+  75%,
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+@keyframes boat-glide {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(2.5deg);
+  }
+}
+
+.install-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin: 22px var(--pad) 12px;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.install-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.install-brand b {
+  display: block;
+  font-size: 14px;
+  letter-spacing: -0.2px;
+}
+.install-brand small {
+  display: block;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+.install-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.install-drop {
+  animation: gentle-dip 2.4s ease-in-out infinite;
+}
+.install-wave {
+  animation: gentle-wave 3.2s ease-in-out infinite;
+  transform-origin: center;
+}
+@keyframes gentle-dip {
+  0%,
+  100% {
+    transform: translateY(-1px);
+  }
+  50% {
+    transform: translateY(2px);
+  }
+}
+@keyframes gentle-wave {
+  0%,
+  100% {
+    transform: translateX(-0.8px);
+  }
+  50% {
+    transform: translateX(0.8px);
+  }
+}
+.install-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.install-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 15px;
+  min-height: 40px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--inverse);
+  font-size: 13px;
+  font-weight: 640;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.install-dismiss {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--mute);
+}
+.install-dismiss:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+@media (min-width: 820px) {
+  .install-foot {
+    width: var(--frame);
+    margin: var(--gap) auto 0;
+    padding: 14px var(--pad);
+    background: var(--bg);
+    box-shadow: 0 2px 6px #061d1906;
+  }
+  .night .install-foot {
+    border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  }
+}

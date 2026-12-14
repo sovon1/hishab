@@ -250,7 +250,9 @@ export default function Planner({
     [offline, setOffline] = useState(false),
     [error, setError] = useState("");
   const [toast, setToast] = useState<{ msg: string; undo?: Action }>(),
-    [install, setInstall] = useState<InstallEvent>();
+    [install, setInstall] = useState<InstallEvent>(),
+    [installed, setInstalled] = useState(false),
+    [hideInstall, setHideInstall] = useState(false);
   const [query, setQuery] = useState(""),
     [cat, setCat] = useState("other"),
     [member, setMember] = useState(""),
@@ -387,6 +389,12 @@ export default function Planner({
   useEffect(() => {
     setBn(localStorage.getItem("bn") === "1");
     setNight(localStorage.getItem("night") === "1");
+    setHideInstall(localStorage.getItem("hishab-install-hide") === "1");
+    setInstalled(
+      native ||
+        window.matchMedia?.("(display-mode: standalone)").matches ||
+        Boolean((navigator as { standalone?: boolean }).standalone),
+    );
     setServerUrlState(getServerUrl());
     setPendingCount(getPendingOutbox().length);
     const w = window as SpeechWindow;
@@ -452,6 +460,10 @@ export default function Planner({
       e.preventDefault();
       setInstall(e as InstallEvent);
     };
+    const onInstalled = () => {
+      setInstalled(true);
+      setInstall(undefined);
+    };
     if (!native) {
       if ("serviceWorker" in navigator && window.isSecureContext) {
         if (process.env.NODE_ENV === "production")
@@ -470,11 +482,13 @@ export default function Planner({
             .catch(() => {});
       }
       window.addEventListener("beforeinstallprompt", ready);
+      window.addEventListener("appinstalled", onInstalled);
     }
     window.addEventListener("online", reconnect);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.removeEventListener("beforeinstallprompt", ready);
+      window.removeEventListener("appinstalled", onInstalled);
       window.removeEventListener("online", reconnect);
       document.removeEventListener("visibilitychange", onVisible);
       mic.current?.abort();
@@ -1428,55 +1442,95 @@ export default function Planner({
         <div className="monthly">{amount(t.remaining)}
           {wide && <small>{money(t.spent)} {L("spent", "খরচ")}</small>}
         </div>
-        <svg
-          className="plot"
-          role="img"
-          aria-label={L(
-            "Spending compared with monthly plan",
-            "মাসের খরচ ও পরিকল্পনা",
-          )}
-          viewBox="0 0 342 151"
-          preserveAspectRatio={wide ? "none" : undefined}
-        >
-          <path
-            stroke="var(--line)"
-            strokeDasharray="2 4"
-            d="M0 27H341M0 66H341M0 105H341M0 144H341"
-          />
-          <path
-            stroke="var(--mute)"
-            strokeDasharray="5 5"
-            strokeWidth="1.5"
-            d={"M0 144 L340 " + y(t.pool)}
-          />
-          <path d={path + " V144 Z"} fill="var(--accent)" opacity=".08" />
-          <path
-            d={path}
-            stroke="var(--accent)"
-            strokeWidth="3"
-            fill="none"
-            strokeLinejoin="round"
-          />
-          <circle
-            cx={x(t.day)}
-            cy={y(t.spent)}
-            r="8"
-            fill="var(--accent)"
-            opacity=".16"
-          />
-          <circle
-            cx={x(t.day)}
-            cy={y(t.spent)}
-            r="4.8"
-            fill="var(--accent)"
-            stroke="var(--bg)"
-            strokeWidth="2"
-          />
-          {wide && <path d={`M${x(t.day)} ${y(t.spent)}h0.01`} stroke="var(--accent)" strokeLinecap="round" strokeWidth="10" />}
-          {!wide && <text y="14" fill="var(--accent)" fontSize="13" fontWeight="600">
-            {money(t.spent)} {L("spent", "খরচ")}
-          </text>}
-        </svg>
+        <div className="plot-wrap">
+          <svg
+            className="plot"
+            role="img"
+            aria-label={L(
+              "Spending compared with monthly plan",
+              "মাসের খরচ ও পরিকল্পনা",
+            )}
+            viewBox="0 0 342 151"
+            preserveAspectRatio={wide ? "none" : undefined}
+          >
+            <path
+              stroke="var(--line)"
+              strokeDasharray="2 4"
+              d="M0 27H341M0 66H341M0 105H341M0 144H341"
+            />
+            <path
+              stroke="var(--mute)"
+              strokeDasharray="5 5"
+              strokeWidth="1.5"
+              d={"M0 144 L340 " + y(t.pool)}
+            />
+            <path
+              className="plot-area"
+              d={path + " V144 Z"}
+              fill="var(--accent)"
+              opacity=".08"
+            />
+            <path
+              key={target.date + "-" + t.spent}
+              className="plot-line"
+              pathLength={100}
+              d={path}
+              stroke="var(--accent)"
+              strokeWidth="3"
+              fill="none"
+              strokeLinejoin="round"
+            />
+            <circle
+              cx={x(t.day)}
+              cy={y(t.spent)}
+              r="8"
+              fill="var(--accent)"
+              opacity=".16"
+            />
+            <circle
+              cx={x(t.day)}
+              cy={y(t.spent)}
+              r="4.8"
+              fill="var(--accent)"
+              stroke="var(--bg)"
+              strokeWidth="2"
+            />
+            {wide && (
+              <path
+                d={`M${x(t.day)} ${y(t.spent)}h0.01`}
+                stroke="var(--accent)"
+                strokeLinecap="round"
+                strokeWidth="10"
+              />
+            )}
+            {!wide && (
+              <text y="14" fill="var(--accent)" fontSize="13" fontWeight="600">
+                {money(t.spent)} {L("spent", "খরচ")}
+              </text>
+            )}
+          </svg>
+          <span
+            className={"plot-anchor" + (diff < 0 ? " danger" : "")}
+            aria-hidden="true"
+            style={{
+              left: `${(x(t.day) / 342) * 100}%`,
+              top: `${(y(t.spent) / 151) * 100}%`,
+            }}
+          >
+            <span className="plot-pulse" />
+            <svg
+              className="plot-boat"
+              width="20"
+              height="20"
+              viewBox="0 0 26 26"
+            >
+              <path
+                fill="currentColor"
+                d="M13 3C7.2 10 7.2 12.8 6.4 16.2Q10 14.5 13 16.2ZM14.8 6.5L20 15.4L14.8 16.2ZM3.5 17.6Q13 20.4 22.5 16.8L19.2 21.2H6.8Z"
+              />
+            </svg>
+          </span>
+        </div>
         <div className="spread ticks">
           <span>
             {num(1)} {mName}
@@ -3167,6 +3221,106 @@ export default function Planner({
             </div>
           </div>
         </div>
+        {!native && !installed && !hideInstall && (
+          <footer className="install-foot">
+            <div className="install-brand">
+              <span className="install-icon" aria-hidden="true">
+                <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+                  <rect
+                    x="8"
+                    y="3.5"
+                    width="16"
+                    height="25"
+                    rx="4"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                  />
+                  <line
+                    x1="13.5"
+                    y1="25"
+                    x2="18.5"
+                    y2="25"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                  <g className="install-drop">
+                    <path
+                      d="M16 9v7.5m0 0-3-3m3 3 3-3"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                  <path
+                    className="install-wave"
+                    d="M10.5 21.2q2.7-1.1 5.5 0t5.5 0"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                    opacity=".65"
+                  />
+                </svg>
+              </span>
+              <div>
+                <b>{L("Install Hishab on your phone", "ফোনে হিসাব ইনস্টল করুন")}</b>
+                <small>
+                  {L(
+                    "1-tap expense entry, offline mode & live family sync",
+                    "এক ট্যাপেই খরচ লেখা, অফলাইন সুবিধা ও লাইভ সিঙ্ক",
+                  )}
+                </small>
+              </div>
+            </div>
+            <div className="install-actions">
+              {install ? (
+                <>
+                  <button
+                    type="button"
+                    className="install-btn"
+                    onClick={() => {
+                      void install.prompt();
+                      setInstall(undefined);
+                    }}
+                  >
+                    <Download size={15} />
+                    {L("Install app", "ইনস্টল করুন")}
+                  </button>
+                  <a
+                    className="link"
+                    href="/downloads/daybreak.apk"
+                    download="Hishab.apk"
+                  >
+                    APK
+                  </a>
+                </>
+              ) : (
+                <a
+                  className="install-btn"
+                  href="/downloads/daybreak.apk"
+                  download="Hishab.apk"
+                >
+                  <Download size={15} />
+                  {L("Get Android app", "অ্যান্ড্রয়েড অ্যাপ")}
+                </a>
+              )}
+              <button
+                type="button"
+                className="install-dismiss"
+                aria-label={L("Dismiss", "বন্ধ করুন")}
+                onClick={() => {
+                  setHideInstall(true);
+                  try {
+                    localStorage.setItem("hishab-install-hide", "1");
+                  } catch {}
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </footer>
+        )}
       </div>
       <nav>
         {navItems.map(([en, n, Symbol, tap], i) => (
