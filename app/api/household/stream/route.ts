@@ -56,6 +56,12 @@ export async function GET(req: NextRequest) {
         }
       };
 
+      try {
+        controller.enqueue(encoder.encode("retry: 2000\n\n"));
+      } catch {
+        closed = true;
+      }
+
       const comment = (text: string) => {
         if (closed) return;
         try {
@@ -107,11 +113,17 @@ export async function GET(req: NextRequest) {
         comment("ping");
       }, 15000);
 
+      // Gracefully close before Vercel's 60s function timeout; clients reconnect seamlessly.
+      const maxLifeTimer = setTimeout(() => {
+        cleanup();
+      }, 50000);
+
       const cleanup = () => {
         if (closed) return;
         closed = true;
         clearInterval(pollTimer);
         clearInterval(pingTimer);
+        clearTimeout(maxLifeTimer);
         unsubscribe();
         try {
           controller.close();
