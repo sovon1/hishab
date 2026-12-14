@@ -1,10 +1,12 @@
 package app.daybreak.budget;
 import android.Manifest;
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.webkit.*;
 import android.widget.FrameLayout;
 import java.io.*;
@@ -17,6 +19,7 @@ public final class MainActivity extends Activity {
  private boolean pageReady;
  private PermissionRequest pendingAudioReq;
  private ValueCallback<Uri[]> pendingFileCb;
+ private Uri cameraPhotoUri;
 
  private final class NativeBridge {
   @JavascriptInterface public void openExternalAuth(String url) {
@@ -82,14 +85,30 @@ public final class MainActivity extends Activity {
    @Override public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams params) {
     if (pendingFileCb != null) pendingFileCb.onReceiveValue(null);
     pendingFileCb = cb;
+    cameraPhotoUri = null;
     Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
     pick.addCategory(Intent.CATEGORY_OPENABLE);
     pick.setType("image/*");
+    Intent chooser = Intent.createChooser(pick, "Take or choose photo");
     try {
-     startActivityForResult(Intent.createChooser(pick, "Select photo"), REQ_FILE);
+     ContentValues cv = new ContentValues();
+     cv.put(MediaStore.Images.Media.DISPLAY_NAME, "hishab_" + System.currentTimeMillis() + ".jpg");
+     cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+     Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+     if (uri != null) {
+      cameraPhotoUri = uri;
+      Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+      cam.putExtra(MediaStore.EXTRA_OUTPUT, uri);
+      cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{cam});
+     }
+    } catch (Exception ignored) {}
+    try {
+     startActivityForResult(chooser, REQ_FILE);
      return true;
     } catch (Exception ex) {
      pendingFileCb = null;
+     cameraPhotoUri = null;
      return false;
     }
    }
@@ -134,7 +153,20 @@ public final class MainActivity extends Activity {
 
  @Override protected void onActivityResult(int code, int result, Intent data) {
   if (code == REQ_FILE && pendingFileCb != null) {
-   Uri[] out = (result == RESULT_OK && data != null && data.getData() != null) ? new Uri[]{data.getData()} : null;
+   Uri[] out = null;
+   if (result == RESULT_OK) {
+    if (data != null && data.getData() != null) {
+     out = new Uri[]{data.getData()};
+     if (cameraPhotoUri != null) {
+      try { getContentResolver().delete(cameraPhotoUri, null, null); } catch (Exception ignored) {}
+     }
+    } else if (cameraPhotoUri != null) {
+     out = new Uri[]{cameraPhotoUri};
+    }
+   } else if (cameraPhotoUri != null) {
+    try { getContentResolver().delete(cameraPhotoUri, null, null); } catch (Exception ignored) {}
+   }
+   cameraPhotoUri = null;
    pendingFileCb.onReceiveValue(out);
    pendingFileCb = null;
   }
