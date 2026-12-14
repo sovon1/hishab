@@ -146,7 +146,6 @@ export async function POST(req: NextRequest) {
       model: "gemini-4-hydrogen",
       input: [{ type: "text", text: instruction }, mediaPart],
       store: false,
-      generation_config: { thinking_level: "minimal" },
       response_format: RESPONSE_FORMAT,
     });
 
