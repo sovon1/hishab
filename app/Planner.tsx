@@ -3644,6 +3644,40 @@ export default function Planner({
           </button>
         ))}
       </nav>
+      {!page && (!native || isNativeCloudSession(native)) && (
+        <button
+          type="button"
+          className="adv-fab"
+          aria-label={L("Ask Hishab Advisor", "হিসাব পরামর্শক")}
+          title={L("Ask Hishab Advisor", "হিসাব পরামর্শক")}
+          onClick={() => open("advisor")}
+        >
+          <svg className="adv-doodle" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <g className="adv-doodle-bubble">
+              <rect
+                x="5"
+                y="6"
+                width="22"
+                height="17"
+                rx="7"
+                stroke="currentColor"
+                strokeWidth="2.2"
+              />
+              <path
+                d="M11 23l-2.5 3.5L15 23"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinejoin="round"
+              />
+              <g className="adv-doodle-eyes">
+                <circle cx="12.5" cy="14.5" r="1.6" fill="currentColor" />
+                <circle cx="19.5" cy="14.5" r="1.6" fill="currentColor" />
+              </g>
+            </g>
+          </svg>
+          <span className="adv-fab-label">{L("Advisor", "পরামর্শক")}</span>
+        </button>
+      )}
       {toast && (
         <div className="toast spread" role="status">
           {toast.msg}
