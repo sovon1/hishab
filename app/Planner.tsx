@@ -40,6 +40,7 @@ import {
   Share2,
   Copy,
   CalendarClock,
+  ReceiptText,
   Camera,
   Square,
 } from "lucide-react";
@@ -1355,7 +1356,8 @@ export default function Planner({
         </span>
         <div>
           <b>{desc(r)}</b>
-          <small>
+          {r.unexpected && <small className="ledger-only">{L("Unexpected","জরুরি")}</small>}
+          <small className="compact-meta">
             {title(who(r.who))}
             {r.date !== b.date
               ? " · " + num(+r.date.slice(-2)) + " " + month
@@ -1363,6 +1365,9 @@ export default function Planner({
             {r.unexpected ? " · " + L("Unexpected", "জরুরি") : ""}
           </small>
         </div>
+        <span className="ledger-cell">{title(category(r.cat))}</span>
+        <span className="ledger-cell">{title(who(r.who))}</span>
+        <span className="ledger-cell">{num(+r.date.slice(-2))} {month}</span>
         {amount(r.val)}
       </button>
     );
@@ -1392,7 +1397,7 @@ export default function Planner({
       </button>
     );
   }
-  function trend(target: Budget = b) {
+  function trend(target: Budget = b, wide = false) {
     const t = totals(target);
     const mName = new Date(target.date + "T00:00:00Z").toLocaleDateString(
       bn ? "bn-BD" : "en-GB",
@@ -1420,7 +1425,9 @@ export default function Planner({
             {diff < 0 ? L("over pace", "বেশি") : L("under pace", "কম")}
           </span>
         </div>
-        <div className="monthly">{amount(t.remaining)}</div>
+        <div className="monthly">{amount(t.remaining)}
+          {wide && <small>{money(t.spent)} {L("spent", "খরচ")}</small>}
+        </div>
         <svg
           className="plot"
           role="img"
@@ -1429,6 +1436,7 @@ export default function Planner({
             "মাসের খরচ ও পরিকল্পনা",
           )}
           viewBox="0 0 342 151"
+          preserveAspectRatio={wide ? "none" : undefined}
         >
           <path
             stroke="var(--line)"
@@ -1464,9 +1472,10 @@ export default function Planner({
             stroke="var(--bg)"
             strokeWidth="2"
           />
-          <text y="14" fill="var(--accent)" fontSize="13" fontWeight="600">
+          {wide && <path d={`M${x(t.day)} ${y(t.spent)}h0.01`} stroke="var(--accent)" strokeLinecap="round" strokeWidth="10" />}
+          {!wide && <text y="14" fill="var(--accent)" fontSize="13" fontWeight="600">
             {money(t.spent)} {L("spent", "খরচ")}
-          </text>
+          </text>}
         </svg>
         <div className="spread ticks">
           <span>
@@ -2139,6 +2148,13 @@ export default function Planner({
               L("Total", "মোট"),
               rows.reduce((v, r) => v + r.val, 0),
             )}
+            <div className="ledger-head">
+              <span>{L("Purchase","খরচ")}</span>
+              <span>{L("Category","খাত")}</span>
+              <span>{L("Member","সদস্য")}</span>
+              <span>{L("Date","তারিখ")}</span>
+              <span>{L("Amount","টাকা")}</span>
+            </div>
             {rows.length ? (
               rows.map(row)
             ) : (
@@ -2903,6 +2919,12 @@ export default function Planner({
             )}
             <ChevronDown size={15} />
           </button>
+          <div className="desktop-links" role="navigation" aria-label={L("Household","পরিবার")}>
+            <button onClick={()=>open("history")}><ReceiptText size={17}/>{L("Expenses","খরচ")}</button>
+            <button onClick={()=>open("budgets")}><Wallet size={17}/>{L("Budgets","বাজেট")}</button>
+            <button onClick={()=>open("bills")}><CalendarClock size={17}/>{L("Bills","বিল")}</button>
+            <button onClick={()=>open("insights")}><ChartNoAxesCombined size={17}/>{L("Insights","বিশ্লেষণ")}</button>
+          </div>
           <div className="row controls">
             {auth?.authenticated && auth.user ? (
               <button
@@ -2995,8 +3017,10 @@ export default function Planner({
             <div className="pad">
               <div className="duo">
                 <button onClick={() => open("details")}>
-                  <small>{L("Left this month", "এ মাসে বাকি")}</small>
-                  {amount(s.remaining)}
+                  <small className="mobile-summary">{L("Left this month", "এ মাসে বাকি")}</small>
+                  <span className="mobile-summary">{amount(s.remaining)}</span>
+                  <small className="desktop-summary">{L("Monthly income", "মাসিক আয়")}</small>
+                  <span className="desktop-summary">{amount(b.income)}</span>
                 </button>
                 <button onClick={() => open("bills")}>
                   <small>
@@ -3006,6 +3030,7 @@ export default function Planner({
                   {amount(s.reserved)}
                 </button>
               </div>
+              <div className="activity-panel">
               {s.pool <= 0 || s.unallocated < 0 || s.remaining < 0 ? (
                 <button
                   className="alert"
@@ -3124,17 +3149,22 @@ export default function Planner({
                   <ChevronRight size={15} />
                 </button>
               )}
+              </div>
             </div>
           </div>
           <div className="monthlyCol desk">
+            <div className="pace-panel">
             {heading(
               month + L(" spending", " মাসের খরচ"),
               "insights",
               L("Details", "বিস্তারিত"),
             )}
-            {trend()}
+            {trend(b,true)}
+            </div>
+            <div className="budget-panel">
             {heading(L("Budgets", "বাজেট"), "budgets")}
             {s.cats.map(bar)}
+            </div>
           </div>
         </div>
       </div>
@@ -3187,6 +3217,7 @@ export default function Planner({
         <dialog
           ref={dialog}
           className="sheet"
+          data-page={page}
           aria-labelledby="sheet-title"
           onCancel={(e) => {
             e.preventDefault();
