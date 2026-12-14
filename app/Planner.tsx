@@ -40,6 +40,8 @@ import {
   Share2,
   Copy,
   CalendarClock,
+  Camera,
+  Square,
 } from "lucide-react";
 import {
   type Label,
@@ -56,6 +58,7 @@ import { parse, digits } from "../lib/parse";
 import {
   connectHouseholdStream,
   createAuthApi,
+  createExtractApi,
   createMonthApi,
   createWorkspaceApi,
   download,
@@ -67,6 +70,7 @@ import {
   setServerUrl,
   storageKey,
   type AuthState,
+  type ExtractedExpense,
   type InvitePreview,
   type MonthSummary,
   type WorkspaceDetails,
@@ -168,6 +172,18 @@ const errors: Record<string, [string, string]> = {
     "Move or delete expenses in this category first.",
     "আগে এই খাতের খরচগুলো সরান বা মুছুন।",
   ],
+  extract_unavailable: [
+    "Photo and voice scanning isn’t enabled on this server yet.",
+    "এই সার্ভারে ছবি বা ভয়েস স্ক্যান এখনো চালু নেই।",
+  ],
+  extract_failed: [
+    "Couldn’t read that clearly. Try typing or taking a clearer photo.",
+    "পরিষ্কারভাবে পড়া যায়নি। লিখে দিন বা আরও স্পষ্ট ছবি তুলুন।",
+  ],
+  extract_empty: [
+    "No expenses found in that photo or clip.",
+    "ছবি বা ভয়েসে কোনো খরচ পাওয়া যায়নি।",
+  ],
 };
 const readNumber = (value: string) =>
   /^\d{1,9}$/.test(digits(value.trim())) ? Number(digits(value.trim())) : NaN;
@@ -260,10 +276,21 @@ export default function Planner({
   const [months, setMonths] = useState<MonthSummary[]>([]);
   const [viewingMonth, setViewingMonth] = useState<string | null>(null);
   const [archivedBudget, setArchivedBudget] = useState<Budget | null>(null);
+  const [scanning, setScanning] = useState<"" | "image" | "audio">("");
+  const [recording, setRecording] = useState(false);
+  const [canRecord, setCanRecord] = useState(false);
+  const [drafts, setDrafts] = useState<
+    (ExtractedExpense & { keep: boolean })[]
+  >([]);
   const authApi = createAuthApi(native);
   const workspaceApi = createWorkspaceApi(native);
   const monthApi = createMonthApi(native);
+  const extractApi = createExtractApi(native);
   const mic = useRef<Speech | null>(null),
+    recorder = useRef<MediaRecorder | null>(null),
+    recordChunks = useRef<Blob[]>([]),
+    recordTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
+    photoInput = useRef<HTMLInputElement>(null),
     dialog = useRef<HTMLDialogElement>(null),
     scroller = useRef<HTMLDivElement>(null),
     locked = useRef(false),
@@ -363,6 +390,11 @@ export default function Planner({
     setPendingCount(getPendingOutbox().length);
     const w = window as SpeechWindow;
     setVoice(!native && !!(w.SpeechRecognition || w.webkitSpeechRecognition));
+    setCanRecord(
+      typeof navigator !== "undefined" &&
+        Boolean(navigator.mediaDevices?.getUserMedia) &&
+        typeof MediaRecorder !== "undefined",
+    );
     void load(true);
     const params = !native ? new URLSearchParams(window.location.search) : null;
     const inviteParam = params?.get("invite")?.trim();
@@ -445,6 +477,8 @@ export default function Planner({
       window.removeEventListener("online", reconnect);
       document.removeEventListener("visibilitychange", onVisible);
       mic.current?.abort();
+      recorder.current?.stop();
+      if (recordTimer.current) clearTimeout(recordTimer.current);
     };
   }, []);
   useEffect(() => {
@@ -570,6 +604,13 @@ export default function Planner({
     return () => {
       mic.current?.abort();
       mic.current = null;
+      if (recorder.current && recorder.current.state === "recording") {
+        recorder.current.stop();
+      }
+      if (recordTimer.current) {
+        clearTimeout(recordTimer.current);
+        recordTimer.current = null;
+      }
     };
   }, [page, id]);
   useEffect(() => {
@@ -701,6 +742,8 @@ export default function Planner({
     setManual(!!c || !!r);
     setUnexpected(Boolean(r?.unexpected));
     setDuplicate(false);
+    setDrafts([]);
+    setScanning("");
     open("add", r?.id || (q ? "preset" + preset : undefined));
   }
   function quickLog(chip: { en: string; bn: string; cat: string; val: number }) {
@@ -774,6 +817,189 @@ export default function Planner({
     setQuery(text);
     setDuplicate(false);
     if (!manual) setCat(parse(text).cat || "other");
+  }
+  function applyExtracted(items: ExtractedExpense[]) {
+    if (!items.length) {
+      setError("extract_empty");
+      return;
+    }
+    if (items.length === 1) {
+      const it = items[0];
+      setDrafts([]);
+      setQuery((it.note + " " + num(it.val).replaceAll(",", "")).trim());
+      setCat(it.cat);
+      setManual(true);
+      if (it.who && active.some((m) => m.id === it.who)) setMember(it.who);
+      setUnexpected(Boolean(it.unexpected));
+      setDuplicate(false);
+      return;
+    }
+    setDrafts(items.map((it) => ({ ...it, keep: true })));
+  }
+  async function compressImage(
+    file: File,
+  ): Promise<{ data: string; mimeType: string }> {
+    const imgUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(Error("extract_failed"));
+        el.src = imgUrl;
+      });
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw Error("extract_failed");
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      const base64 = dataUrl.split(",")[1] || "";
+      return { data: base64, mimeType: "image/jpeg" };
+    } finally {
+      URL.revokeObjectURL(imgUrl);
+    }
+  }
+  async function runExtract(
+    kind: "image" | "audio",
+    data: string,
+    mimeType: string,
+  ) {
+    setError("");
+    setScanning(kind);
+    try {
+      const res = await extractApi.extract({
+        kind,
+        mimeType,
+        data,
+        locale: bn ? "bn" : "en",
+        categories: b.categories.map(({ id: cid, en, bn: bname }) => ({
+          id: cid,
+          en,
+          bn: bname,
+        })),
+        members: active.map(({ id: mid, en, bn: bname }) => ({
+          id: mid,
+          en,
+          bn: bname,
+        })),
+      });
+      applyExtracted(res.items);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : "extract_failed";
+      setError(reason in errors ? reason : "extract_failed");
+    } finally {
+      setScanning("");
+    }
+  }
+  async function handlePhotoSelected(file: File | undefined) {
+    if (!file) return;
+    if (offline) {
+      setError("offline");
+      return;
+    }
+    setError("");
+    setScanning("image");
+    try {
+      const { data: b64, mimeType } = await compressImage(file);
+      await runExtract("image", b64, mimeType);
+    } catch {
+      setScanning("");
+      setError("extract_failed");
+    }
+  }
+  async function toggleVoiceCapture() {
+    if (recording) {
+      if (recordTimer.current) {
+        clearTimeout(recordTimer.current);
+        recordTimer.current = null;
+      }
+      recorder.current?.stop();
+      return;
+    }
+    if (listen) {
+      mic.current?.abort();
+      return;
+    }
+    if (!offline && canRecord && (!native || isNativeCloudSession(native))) {
+      setError("");
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+        });
+        const mime = [
+          "audio/webm;codecs=opus",
+          "audio/webm",
+          "audio/mp4",
+          "audio/ogg",
+        ].find((t) => MediaRecorder.isTypeSupported(t));
+        const mr = mime
+          ? new MediaRecorder(stream, { mimeType: mime })
+          : new MediaRecorder(stream);
+        recorder.current = mr;
+        recordChunks.current = [];
+        mr.ondataavailable = (ev) => {
+          if (ev.data.size > 0) recordChunks.current.push(ev.data);
+        };
+        mr.onstop = () => {
+          setRecording(false);
+          stream.getTracks().forEach((tr) => tr.stop());
+          const chunks = recordChunks.current;
+          recordChunks.current = [];
+          if (!chunks.length) return;
+          const actualMime = (mr.mimeType || mime || "audio/webm").split(";")[0];
+          const blob = new Blob(chunks, { type: actualMime });
+          if (blob.size < 400) return;
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const result = String(reader.result || "");
+            const b64 = result.split(",")[1];
+            if (b64) void runExtract("audio", b64, actualMime);
+          };
+          reader.readAsDataURL(blob);
+        };
+        setRecording(true);
+        mr.start();
+        recordTimer.current = setTimeout(() => {
+          if (mr.state === "recording") mr.stop();
+        }, 15000);
+        return;
+      } catch {
+        setRecording(false);
+        // Fall through to browser Web Speech API if available.
+      }
+    }
+    speech();
+  }
+  function saveDrafts() {
+    const selected = drafts.filter((d) => d.keep);
+    if (!selected.length) return;
+    const entries = selected.map((d) => ({
+      id: uid(),
+      cat: b.categories.some((c) => c.id === d.cat) ? d.cat : "other",
+      who:
+        d.who && active.some((m) => m.id === d.who)
+          ? d.who
+          : member || active[0].id,
+      date,
+      note: d.note,
+      val: d.val,
+      ...(d.unexpected ? { unexpected: true } : {}),
+    }));
+    const totalVal = entries.reduce((sum, x) => sum + x.val, 0);
+    setDrafts([]);
+    void save(
+      { type: "expenses", entries },
+      undefined,
+      L(
+        `${entries.length} expenses · ${money(totalVal)} saved`,
+        `${num(entries.length)}টি খরচ · ${money(totalVal)} যোগ হয়েছে`,
+      ),
+    );
   }
   function speech() {
     if (listen) {
@@ -1292,18 +1518,122 @@ export default function Planner({
             value={query}
             onChange={(e) => typed(e.target.value)}
           />
-          {voice && (
+          {!editing && (!native || isNativeCloudSession(native)) && (
+            <>
+              <input
+                ref={photoInput}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  void handlePhotoSelected(f);
+                }}
+              />
+              <button
+                type="button"
+                aria-label={L("Scan photo or list", "ছবি বা লিস্ট স্ক্যান")}
+                title={L("Scan handwritten list or receipt", "হাতে লেখা লিস্ট বা রসিদের ছবি")}
+                className="close"
+                disabled={busy || !!scanning || recording}
+                onClick={() => photoInput.current?.click()}
+              >
+                <Camera size={19} />
+              </button>
+            </>
+          )}
+          {(canRecord || voice) && (
             <button
               type="button"
-              aria-label={L("Voice input", "মুখে বলুন")}
-              className={"close " + (listen ? "risk" : "")}
-              onClick={speech}
+              aria-label={
+                recording || listen
+                  ? L("Stop listening", "শোনা বন্ধ করুন")
+                  : L("Voice input", "মুখে বলুন")
+              }
+              title={L("Speak expense in Bangla or English", "বাংলা বা ইংরেজিতে বলুন")}
+              className={"close " + (recording || listen ? "risk" : "")}
+              disabled={busy || !!scanning}
+              onClick={() => void toggleVoiceCapture()}
             >
-              <Mic size={20} />
+              {recording ? <Square size={17} /> : <Mic size={20} />}
             </button>
           )}
         </div>
-        {listen && <small>{L("Listening…", "শুনছি…")}</small>}
+        {(recording || listen || scanning) && (
+          <small className="scan-status">
+            {recording
+              ? L("Listening… tap stop when done", "শুনছি… বলা শেষে বন্ধ করুন")
+              : listen
+                ? L("Listening…", "শুনছি…")
+                : scanning === "image"
+                  ? L("Reading photo…", "ছবি পড়া হচ্ছে…")
+                  : L("Understanding…", "হিসাব মিলানো হচ্ছে…")}
+          </small>
+        )}
+        {drafts.length > 0 && (
+          <div className="scan-list">
+            <div className="spread">
+              <b>
+                {L(
+                  `Found ${drafts.length} items`,
+                  `${num(drafts.length)}টি খরচ পাওয়া গেছে`,
+                )}
+              </b>
+              <button
+                type="button"
+                className="link"
+                onClick={() => setDrafts([])}
+              >
+                {L("Clear", "মুছুন")}
+              </button>
+            </div>
+            {drafts.map((d, idx) => (
+              <label key={idx} className="scan-item">
+                <input
+                  type="checkbox"
+                  checked={d.keep}
+                  onChange={(e) =>
+                    setDrafts((prev) =>
+                      prev.map((x, i) =>
+                        i === idx ? { ...x, keep: e.target.checked } : x,
+                      ),
+                    )
+                  }
+                />
+                <span>
+                  <b>{d.note || title(category(d.cat))}</b>
+                  <small>
+                    {title(category(d.cat))}
+                    {d.who && active.some((m) => m.id === d.who)
+                      ? " · " + title(who(d.who))
+                      : ""}
+                    {d.unexpected ? " · " + L("Unexpected", "জরুরি") : ""}
+                  </small>
+                </span>
+                {amount(d.val)}
+              </label>
+            ))}
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || !drafts.some((d) => d.keep)}
+              onClick={saveDrafts}
+            >
+              {L(
+                `Save ${drafts.filter((d) => d.keep).length} expenses`,
+                `${num(drafts.filter((d) => d.keep).length)}টি খরচ যোগ করুন`,
+              )}{" "}
+              ·{" "}
+              {money(
+                drafts
+                  .filter((d) => d.keep)
+                  .reduce((sum, x) => sum + x.val, 0),
+              )}
+            </button>
+          </div>
+        )}
         {!editing && (
           <div className="suggest">
             {presets.map((p) => (

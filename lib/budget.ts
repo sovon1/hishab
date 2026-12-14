@@ -29,6 +29,10 @@ export const operation = z.discriminatedUnion("type", [
     edit: z.boolean(),
     confirm: z.boolean().optional(),
   }),
+  z.object({
+    type: z.literal("expenses"),
+    entries: z.array(item).min(1).max(20),
+  }),
   z.object({ type: z.literal("remove"), id: key }),
   z.object({
     type: z.literal("plan"),
@@ -469,6 +473,26 @@ export function apply(b: Budget, input: Action, now = Date.now()): Budget {
         { ...e, created: old?.created ?? now },
         ...next.rows.filter((r) => r.id !== e.id),
       ].sort((r, t) => t.date.localeCompare(r.date) || t.created - r.created);
+      break;
+    }
+    case "expenses": {
+      const seen = new Set(b.rows.map((r) => r.id));
+      const added: Expense[] = [];
+      for (let i = 0; i < a.entries.length; i++) {
+        const e = a.entries[i];
+        requireValid(
+          !seen.has(e.id) &&
+            e.date.startsWith(b.date.slice(0, 7)) &&
+            e.date <= b.date &&
+            b.members.some((m) => m.id === e.who && m.active) &&
+            b.categories.some((c) => c.id === e.cat),
+        );
+        seen.add(e.id);
+        added.push({ ...e, created: now + i });
+      }
+      next.rows = [...added, ...next.rows].sort(
+        (r, t) => t.date.localeCompare(r.date) || t.created - r.created,
+      );
       break;
     }
     case "remove":

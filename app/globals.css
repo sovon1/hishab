@@ -1636,3 +1636,32 @@ button.risk {
 .a .alert.bill-alert small {
   color: var(--mute);
 }
+
+/* Quiet photo & voice scan review list */
+.scan-status {
+  display: block;
+  color: var(--accent);
+  font-weight: 580;
+}
+.scan-list {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.scan-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.scan-item span {
+  flex: 1;
+  min-width: 0;
+}
+.scan-item small {
+  display: block;
+}

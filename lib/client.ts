@@ -339,6 +339,31 @@ export type MonthSummary = {
   count: number;
 };
 
+export type ExtractedExpense = {
+  note: string;
+  val: number;
+  cat: string;
+  who?: string;
+  unexpected?: boolean;
+};
+
+export function createExtractApi(native: boolean) {
+  return {
+    extract: (payload: {
+      kind: "image" | "audio";
+      mimeType: string;
+      data: string;
+      locale: "en" | "bn";
+      categories: { id: string; en: string; bn: string }[];
+      members: { id: string; en: string; bn: string }[];
+    }) =>
+      apiJson<{ items: ExtractedExpense[] }>(native, "/api/extract", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+  };
+}
+
 export function createMonthApi(native: boolean) {
   return {
     list: async (): Promise<{ months: MonthSummary[] }> => {

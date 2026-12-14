@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@clerk/nextjs": "^7.15.0",
+    "@google/genai": "^3.9.0",
     "@libsql/client": "latest",
     "lucide-react": "latest",
     "next": "16.5.1",

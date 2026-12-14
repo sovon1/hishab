@@ -164,7 +164,9 @@ export async function saveBudgetInTx(
       ? rows
       : a.type === "expense"
         ? rows.filter((r) => r.id === a.entry.id)
-        : [];
+        : a.type === "expenses"
+          ? rows.filter((r) => a.entries.some((e) => e.id === r.id))
+          : [];
   if (changed.length)
     await tx.batch(
       changed.map((r) => ({

@@ -211,3 +211,30 @@ test("insights forecast, rebalance suggestion, frequent items, bill due dates, a
     true,
   );
 });
+
+test("atomic batch expenses save multiple scanned items in one transaction", async () => {
+  process.env.DATABASE_URL =
+    "file:" +
+    join(mkdtempSync(join(tmpdir(), "daybreak-batch-")), "test.db").replaceAll(
+      "\\",
+      "/",
+    );
+  const start = await access("batch1", date);
+  const after = await access("batch1", date, {
+    version: start.version,
+    date,
+    action: {
+      type: "expenses",
+      entries: [
+        { id: "s1", cat: "grocery", who: "amma", val: 450, note: "Fish", date },
+        { id: "s2", cat: "grocery", who: "amma", val: 180, note: "Vegetables", date },
+        { id: "s3", cat: "health", who: "abba", val: 120, note: "Medicine", date, unexpected: true },
+      ],
+    },
+  });
+  assert.equal(after.version, start.version + 1);
+  const reloaded = await access("batch1", date);
+  assert.ok(reloaded.rows.some((r) => r.id === "s1" && r.val === 450));
+  assert.ok(reloaded.rows.some((r) => r.id === "s2" && r.val === 180));
+  assert.ok(reloaded.rows.some((r) => r.id === "s3" && r.unexpected === true));
+});
