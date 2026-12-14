@@ -1,9 +1,11 @@
 package app.daybreak.budget;
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
@@ -99,6 +101,7 @@ public final class MainActivity extends Activity {
       cameraPhotoUri = uri;
       Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
       cam.putExtra(MediaStore.EXTRA_OUTPUT, uri);
+      cam.setClipData(ClipData.newRawUri("", uri));
       cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
       chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{cam});
      }
@@ -161,7 +164,26 @@ public final class MainActivity extends Activity {
       try { getContentResolver().delete(cameraPhotoUri, null, null); } catch (Exception ignored) {}
      }
     } else if (cameraPhotoUri != null) {
-     out = new Uri[]{cameraPhotoUri};
+     boolean hasBytes = false;
+     try (InputStream is = getContentResolver().openInputStream(cameraPhotoUri)) {
+      hasBytes = is != null && is.read() != -1;
+     } catch (Exception ignored) {}
+     if (!hasBytes && data != null && data.getExtras() != null) {
+      Object thumb = data.getExtras().get("data");
+      if (thumb instanceof Bitmap) {
+       try (OutputStream os = getContentResolver().openOutputStream(cameraPhotoUri)) {
+        if (os != null) {
+         ((Bitmap) thumb).compress(Bitmap.CompressFormat.JPEG, 92, os);
+         hasBytes = true;
+        }
+       } catch (Exception ignored) {}
+      }
+     }
+     if (hasBytes) {
+      out = new Uri[]{cameraPhotoUri};
+     } else {
+      try { getContentResolver().delete(cameraPhotoUri, null, null); } catch (Exception ignored) {}
+     }
     }
    } else if (cameraPhotoUri != null) {
     try { getContentResolver().delete(cameraPhotoUri, null, null); } catch (Exception ignored) {}

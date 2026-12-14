@@ -873,43 +873,110 @@ export default function Planner({
     }
     if (items.length === 1) {
       const it = items[0];
-      setDrafts([]);
-      setQuery((it.note + " " + num(it.val).replaceAll(",", "")).trim());
-      setCat(it.cat);
-      setManual(true);
-      if (it.who && active.some((m) => m.id === it.who)) setMember(it.who);
-      setUnexpected(Boolean(it.unexpected));
-      setDuplicate(false);
-      return;
+      const safeNote = it.note
+        .replace(/[0-9০-৯.+−\-]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const candidate = (safeNote + " " + num(it.val).replaceAll(",", "")).trim();
+      if (parse(candidate).val === it.val) {
+        setDrafts([]);
+        setQuery(candidate);
+        setCat(it.cat);
+        setManual(true);
+        if (it.who && active.some((m) => m.id === it.who)) setMember(it.who);
+        setUnexpected(Boolean(it.unexpected));
+        setDuplicate(false);
+        setError("");
+        return;
+      }
     }
+    setError("");
     setDrafts(items.map((it) => ({ ...it, keep: true })));
+  }
+  function readFileAsBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || "");
+        const b64 = res.split(",")[1] || "";
+        if (b64.length >= 16) resolve(b64);
+        else reject(Error("extract_failed"));
+      };
+      reader.onerror = () => reject(Error("extract_failed"));
+      reader.readAsDataURL(file);
+    });
   }
   async function compressImage(
     file: File,
   ): Promise<{ data: string; mimeType: string }> {
-    const imgUrl = URL.createObjectURL(file);
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(Error("extract_failed"));
-        el.src = imgUrl;
-      });
-      const maxDim = 1280;
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
-      const w = Math.max(1, Math.round(img.width * scale));
-      const h = Math.max(1, Math.round(img.height * scale));
+    const drawToJpeg = (
+      src: CanvasImageSource,
+      sw: number,
+      sh: number,
+    ): { data: string; mimeType: string } => {
+      if (!sw || !sh) throw Error("extract_failed");
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(sw, sh, 1));
+      const w = Math.max(1, Math.round(sw * scale));
+      const h = Math.max(1, Math.round(sh * scale));
       const canvas = document.createElement("canvas");
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext("2d");
       if (!ctx) throw Error("extract_failed");
-      ctx.drawImage(img, 0, 0, w, h);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-      const base64 = dataUrl.split(",")[1] || "";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(src, 0, 0, w, h);
+      let dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      let base64 = dataUrl.split(",")[1] || "";
+      if (base64.length > 3_200_000) {
+        dataUrl = canvas.toDataURL("image/jpeg", 0.65);
+        base64 = dataUrl.split(",")[1] || "";
+      }
+      if (base64.length < 16 || base64.length > 4_200_000) throw Error("extract_failed");
       return { data: base64, mimeType: "image/jpeg" };
-    } finally {
-      URL.revokeObjectURL(imgUrl);
+    };
+
+    // Path 1: createImageBitmap handles EXIF orientation and large phone camera photos reliably.
+    if (typeof createImageBitmap === "function") {
+      try {
+        const bmp = await createImageBitmap(file);
+        try {
+          return drawToJpeg(bmp, bmp.width, bmp.height);
+        } finally {
+          bmp.close();
+        }
+      } catch {
+        // Fall through to FileReader + Image.
+      }
+    }
+
+    // Path 2: Data URL + Image (more reliable than blob: URLs in Android WebView).
+    try {
+      const b64 = await readFileAsBase64(file);
+      const mime = file.type || "image/jpeg";
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(Error("decode"));
+        el.src = `data:${mime};base64,${b64}`;
+      });
+      return drawToJpeg(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+    } catch {
+      // Path 3: Send raw file directly (supports HEIC/HEIF which Canvas can't decode, while Gemini can).
+      const rawB64 = await readFileAsBase64(file);
+      if (rawB64.length > 4_200_000) throw Error("extract_failed");
+      const rawMime =
+        file.type && file.type.startsWith("image/")
+          ? file.type
+          : /\.heic$/i.test(file.name)
+            ? "image/heic"
+            : /\.png$/i.test(file.name)
+              ? "image/png"
+              : /\.webp$/i.test(file.name)
+                ? "image/webp"
+                : "image/jpeg";
+      return { data: rawB64, mimeType: rawMime };
     }
   }
   async function blobToWavBase64(blob: Blob): Promise<string> {
@@ -1061,7 +1128,7 @@ export default function Planner({
               sum += v * v;
             }
             const rms = Math.sqrt(sum / buf.length);
-            if (rms > 0.018) {
+            if (rms > 0.014) {
               heardSpeech = true;
               silentSince = 0;
             } else if (heardSpeech && Date.now() - startedAt > 1800) {
@@ -1121,7 +1188,7 @@ export default function Planner({
         mr.start(250);
         recordTimer.current = setTimeout(() => {
           if (mr.state === "recording") mr.stop();
-        }, 12000);
+        }, 15000);
         return;
       } catch (err) {
         setRecording(false);
@@ -1172,7 +1239,15 @@ export default function Planner({
     const m = new S();
     mic.current = m;
     m.lang = bn ? "bn-BD" : "en-US";
-    m.onresult = (e) => typed(e.results[0][0].transcript.replace(/[.।]$/, ""));
+    m.onresult = (e) => {
+      const transcript = e.results[0][0].transcript.replace(/[.।]$/, "").trim();
+      if (!transcript) return;
+      if (!offline && (!native || isNativeCloudSession(native))) {
+        void runExtract("text", undefined, undefined, transcript);
+      } else {
+        typed(transcript);
+      }
+    };
     m.onerror = () => {
       if (mic.current === m) setError("voice");
     };
@@ -1742,7 +1817,6 @@ export default function Planner({
                 ref={photoInput}
                 type="file"
                 accept="image/*"
-                capture="environment"
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0];
