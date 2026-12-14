@@ -330,6 +330,64 @@ export async function request(
   }
 }
 
+export type MonthSummary = {
+  month: string;
+  spent: number;
+  pool: number;
+  income: number;
+  savings: number;
+  count: number;
+};
+
+export function createMonthApi(native: boolean) {
+  return {
+    list: async (): Promise<{ months: MonthSummary[] }> => {
+      if (native && !isNativeCloudSession(native)) {
+        const stored = localStorage.getItem(storageKey);
+        const list: MonthSummary[] = [];
+        const seen = new Set<string>();
+        const pushBudget = (b: Budget) => {
+          const m = b.date.slice(0, 7);
+          if (seen.has(m)) return;
+          seen.add(m);
+          const bills = b.bills.reduce((v, r) => v + r.amount, 0);
+          const spent = b.rows.reduce((v, r) => v + r.val, 0);
+          list.push({
+            month: m,
+            spent,
+            pool: b.income - bills - b.savings,
+            income: b.income,
+            savings: b.savings,
+            count: b.rows.length,
+          });
+        };
+        if (stored) pushBudget(JSON.parse(stored) as Budget);
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(storageKey) && k !== storageKey) {
+            try {
+              pushBudget(JSON.parse(localStorage.getItem(k)!) as Budget);
+            } catch {}
+          }
+        }
+        return { months: list.sort((a, b) => b.month.localeCompare(a.month)) };
+      }
+      return apiJson<{ months: MonthSummary[] }>(native, "/api/household/months");
+    },
+    get: async (month: string): Promise<{ budget: Budget }> => {
+      if (native && !isNativeCloudSession(native)) {
+        const saved = localStorage.getItem(storageKey + month);
+        if (saved) return { budget: JSON.parse(saved) as Budget };
+        throw Error("invalid");
+      }
+      return apiJson<{ budget: Budget }>(
+        native,
+        `/api/household/months?month=${encodeURIComponent(month)}`,
+      );
+    },
+  };
+}
+
 export function createAuthApi(native: boolean) {
   return {
     me: () => apiJson<AuthState>(native, "/api/auth/me"),

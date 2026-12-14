@@ -37,6 +37,9 @@ import {
   Pencil,
   RotateCcw,
   LogIn,
+  Share2,
+  Copy,
+  CalendarClock,
 } from "lucide-react";
 import {
   type Label,
@@ -44,6 +47,7 @@ import {
   type Budget,
   type Action,
   totals,
+  insights,
   uid,
   dayInDhaka,
   apply,
@@ -52,6 +56,7 @@ import { parse, digits } from "../lib/parse";
 import {
   connectHouseholdStream,
   createAuthApi,
+  createMonthApi,
   createWorkspaceApi,
   download,
   flushOutbox,
@@ -63,6 +68,7 @@ import {
   storageKey,
   type AuthState,
   type InvitePreview,
+  type MonthSummary,
   type WorkspaceDetails,
 } from "../lib/client";
 import { canEditStructure, type Role } from "../lib/permissions";
@@ -158,6 +164,10 @@ const errors: Record<string, [string, string]> = {
     "Enter your Hishab server URL to connect.",
     "সংযুক্ত হতে হিসাব সার্ভারের লিংক দিন।",
   ],
+  in_use: [
+    "Move or delete expenses in this category first.",
+    "আগে এই খাতের খরচগুলো সরান বা মুছুন।",
+  ],
 };
 const readNumber = (value: string) =>
   /^\d{1,9}$/.test(digits(value.trim())) ? Number(digits(value.trim())) : NaN;
@@ -229,7 +239,8 @@ export default function Planner({
     [member, setMember] = useState(""),
     [date, setDate] = useState(""),
     [manual, setManual] = useState(false),
-    [duplicate, setDuplicate] = useState(false);
+    [duplicate, setDuplicate] = useState(false),
+    [unexpected, setUnexpected] = useState(false);
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState(""),
     [person, setPerson] = useState(""),
@@ -246,8 +257,12 @@ export default function Planner({
   const [pendingCount, setPendingCount] = useState(0);
   const [pendingInvite, setPendingInvite] = useState<InvitePreview | null>(null);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [months, setMonths] = useState<MonthSummary[]>([]);
+  const [viewingMonth, setViewingMonth] = useState<string | null>(null);
+  const [archivedBudget, setArchivedBudget] = useState<Budget | null>(null);
   const authApi = createAuthApi(native);
   const workspaceApi = createWorkspaceApi(native);
+  const monthApi = createMonthApi(native);
   const mic = useRef<Speech | null>(null),
     dialog = useRef<HTMLDialogElement>(null),
     scroller = useRef<HTMLDivElement>(null),
@@ -486,7 +501,17 @@ export default function Planner({
     if (page === "family" && auth?.authenticated) {
       void refreshWorkspace();
     }
-  }, [native, page, auth?.authenticated, auth?.activeHouseholdId]);
+    if (page === "insights" && data) {
+      void monthApi
+        .list()
+        .then((res) => setMonths(res.months))
+        .catch(() => {});
+    }
+    if (page !== "insights" && viewingMonth) {
+      setViewingMonth(null);
+      setArchivedBudget(null);
+    }
+  }, [native, page, auth?.authenticated, auth?.activeHouseholdId, !!data]);
   useEffect(() => {
     if (native || !clerkUserId || !auth) return;
     if (auth.authenticated || clerkSyncedRef.current === clerkUserId) return;
@@ -591,7 +616,27 @@ export default function Planner({
     );
   const b = data,
     s = totals(b),
+    ins = insights(b),
     active = b.members.filter((m) => m.active);
+  const quickChips = (() => {
+    const learned = ins.frequent
+      .filter((f) => b.categories.some((c) => c.id === f.cat))
+      .map((f) => ({
+        en: f.note,
+        bn: Object.hasOwn(translations, f.note) ? translations[f.note] : f.note,
+        cat: f.cat,
+        val: f.val,
+        learned: true,
+      }));
+    const list = [...learned];
+    for (const p of presets) {
+      if (list.length >= 3) break;
+      if (!list.some((x) => x.en.toLowerCase() === p.en.toLowerCase())) {
+        list.push({ ...p, learned: false });
+      }
+    }
+    return list.slice(0, 3);
+  })();
   const month = new Date(b.date + "T00:00:00Z").toLocaleDateString(
     bn ? "bn-BD" : "en-GB",
     { month: "long", timeZone: "UTC" },
@@ -654,8 +699,76 @@ export default function Planner({
     setMember(r?.who || linked);
     setCat(r?.cat || q?.cat || c || "other");
     setManual(!!c || !!r);
+    setUnexpected(Boolean(r?.unexpected));
     setDuplicate(false);
     open("add", r?.id || (q ? "preset" + preset : undefined));
+  }
+  function quickLog(chip: { en: string; bn: string; cat: string; val: number }) {
+    const linked =
+      auth?.memberId && active.some((m) => m.id === auth.memberId)
+        ? auth.memberId
+        : active[0].id;
+    const entry = {
+      id: uid(),
+      cat: chip.cat,
+      who: linked,
+      date: b.date,
+      note: chip.en,
+      val: chip.val,
+    };
+    void save(
+      { type: "expense", entry, edit: false, confirm: true },
+      { type: "remove", id: entry.id },
+      L(
+        title(chip) + " · " + money(entry.val) + " saved",
+        title(chip) + " · " + money(entry.val) + " যোগ হয়েছে",
+      ),
+    );
+  }
+  async function selectInsightMonth(ym: string) {
+    if (ym === b.date.slice(0, 7)) {
+      setViewingMonth(null);
+      setArchivedBudget(null);
+      return;
+    }
+    setViewingMonth(ym);
+    try {
+      const res = await monthApi.get(ym);
+      setArchivedBudget(res.budget);
+    } catch {
+      setViewingMonth(null);
+      setArchivedBudget(null);
+    }
+  }
+  function buildFamilyDigest(targetBudget: Budget) {
+    const t = totals(targetBudget);
+    const mName = new Date(targetBudget.date + "T00:00:00Z").toLocaleDateString(
+      bn ? "bn-BD" : "en-GB",
+      { month: "long", timeZone: "UTC" },
+    );
+    const topCat = [...t.cats].sort((a, c) => c.used - a.used)[0];
+    if (bn) {
+      return [
+        `হিসাব · ${targetBudget.bn} (${mName})`,
+        `আজ খরচ: ${money(t.today)} · আজ বাকি: ${money(Math.max(0, t.left))}`,
+        `এ মাসে খরচ: ${money(t.spent)} / ${money(t.pool)} · বাকি: ${money(t.remaining)}`,
+        topCat && topCat.used > 0
+          ? `সর্বোচ্চ খাত: ${topCat.bn} (${money(topCat.used)})`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+    return [
+      `Hishab · ${targetBudget.en} (${mName})`,
+      `Today: ${money(t.today)} spent · ${money(Math.max(0, t.left))} left`,
+      `Month: ${money(t.spent)} of ${money(t.pool)} · ${money(t.remaining)} remaining`,
+      topCat && topCat.used > 0
+        ? `Top category: ${topCat.en} (${money(topCat.used)})`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
   }
   function typed(text: string) {
     setQuery(text);
@@ -963,6 +1076,7 @@ export default function Planner({
       date,
       note: found.note,
       val: found.val,
+      ...(unexpected ? { unexpected: true } : {}),
     };
     if (
       editing &&
@@ -1020,6 +1134,7 @@ export default function Planner({
             {r.date !== b.date
               ? " · " + num(+r.date.slice(-2)) + " " + month
               : ""}
+            {r.unexpected ? " · " + L("Unexpected", "জরুরি") : ""}
           </small>
         </div>
         {amount(r.val)}
@@ -1051,15 +1166,20 @@ export default function Planner({
       </button>
     );
   }
-  function trend() {
-    const diff = Math.floor((s.pool * s.day) / s.days) - s.spent;
-    const scale = Math.max(1, s.spent, s.pool),
-      x = (n: number) => (340 * n) / s.days,
+  function trend(target: Budget = b) {
+    const t = totals(target);
+    const mName = new Date(target.date + "T00:00:00Z").toLocaleDateString(
+      bn ? "bn-BD" : "en-GB",
+      { month: "long", timeZone: "UTC" },
+    );
+    const diff = Math.floor((t.pool * t.day) / t.days) - t.spent;
+    const scale = Math.max(1, t.spent, t.pool),
+      x = (n: number) => (340 * n) / t.days,
       y = (n: number) => 144 - (120 * Math.max(0, n)) / scale;
     let total = 0;
     const path =
       "M0 144" +
-      s.daily.map((n, i) => " L" + x(i + 1) + " " + y((total += n))).join("");
+      t.daily.map((n, i) => " L" + x(i + 1) + " " + y((total += n))).join("");
     return (
       <div className="trend">
         <div className="spread">
@@ -1074,7 +1194,7 @@ export default function Planner({
             {diff < 0 ? L("over pace", "বেশি") : L("under pace", "কম")}
           </span>
         </div>
-        <div className="monthly">{amount(s.remaining)}</div>
+        <div className="monthly">{amount(t.remaining)}</div>
         <svg
           className="plot"
           role="img"
@@ -1093,7 +1213,7 @@ export default function Planner({
             stroke="var(--mute)"
             strokeDasharray="5 5"
             strokeWidth="1.5"
-            d={"M0 144 L340 " + y(s.pool)}
+            d={"M0 144 L340 " + y(t.pool)}
           />
           <path d={path + " V144 Z"} fill="var(--accent)" opacity=".08" />
           <path
@@ -1104,33 +1224,35 @@ export default function Planner({
             strokeLinejoin="round"
           />
           <circle
-            cx={x(s.day)}
-            cy={y(s.spent)}
+            cx={x(t.day)}
+            cy={y(t.spent)}
             r="8"
             fill="var(--accent)"
             opacity=".16"
           />
           <circle
-            cx={x(s.day)}
-            cy={y(s.spent)}
+            cx={x(t.day)}
+            cy={y(t.spent)}
             r="4.8"
             fill="var(--accent)"
             stroke="var(--bg)"
             strokeWidth="2"
           />
           <text y="14" fill="var(--accent)" fontSize="13" fontWeight="600">
-            {money(s.spent)} {L("spent", "খরচ")}
+            {money(t.spent)} {L("spent", "খরচ")}
           </text>
         </svg>
         <div className="spread ticks">
           <span>
-            {num(1)} {month}
+            {num(1)} {mName}
           </span>
           <span>
-            {L("Today", "আজ")} · {num(s.day)}
+            {target.date === b.date
+              ? L("Today", "আজ") + " · " + num(t.day)
+              : num(t.day) + " " + mName}
           </span>
           <span>
-            {num(s.days)} {month}
+            {num(t.days)} {mName}
           </span>
         </div>
         <div className="legend">
@@ -1253,6 +1375,14 @@ export default function Planner({
             }}
           />
         </label>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={unexpected}
+            onChange={(e) => setUnexpected(e.target.checked)}
+          />
+          {L("Unexpected / emergency need", "অপ্রত্যাশিত / জরুরি খরচ")}
+        </label>
         <div aria-live="polite" className="review">
           {found.val ? (
             <>
@@ -1352,13 +1482,17 @@ export default function Planner({
           income: readNumber(get("income")),
           savings: readNumber(get("savings")),
         });
-      else if (bill)
+      else if (bill) {
+        const dueRaw = get("dueDay");
+        const dueNum = dueRaw ? readNumber(dueRaw) : undefined;
         void save({
           type: "bill",
           ...fields,
           amount: readNumber(get("val")),
           paid: fd.has("paid"),
+          ...(dueNum && dueNum >= 1 && dueNum <= 31 ? { dueDay: dueNum } : {}),
         });
+      }
       else if (m) void save({ type: "member", ...fields });
       else
         void save({
@@ -1407,6 +1541,18 @@ export default function Planner({
               L("Amount", "টাকার পরিমাণ"),
               b.bills.find((r) => r.id === id)?.amount ?? 0,
             )}
+            <label>
+              {L("Due day of month (optional)", "মাসের কত তারিখে বিল (ঐচ্ছিক)")}
+              <input
+                inputMode="numeric"
+                maxLength={2}
+                name="dueDay"
+                placeholder="15"
+                defaultValue={
+                  b.bills.find((r) => r.id === id)?.dueDay ?? ""
+                }
+              />
+            </label>
             <label className="row">
               <input
                 type="checkbox"
@@ -1433,6 +1579,38 @@ export default function Planner({
             onClick={() => open("retire", id)}
           >
             {L("Remove member", "সদস্য সরান")}
+          </button>
+        )}
+        {bill && id && (
+          <button
+            type="button"
+            className="link danger"
+            onClick={() =>
+              void save(
+                { type: "removeBill", id },
+                undefined,
+                L("Bill removed", "বিল মুছে ফেলা হয়েছে"),
+              )
+            }
+          >
+            <Trash2 size={15} />
+            {L("Delete bill", "বিল মুছুন")}
+          </button>
+        )}
+        {!plan && !bill && !m && id && b.categories.length > 1 && (
+          <button
+            type="button"
+            className="link danger"
+            onClick={() =>
+              void save(
+                { type: "removeCategory", id },
+                undefined,
+                L("Category removed", "খাত মুছে ফেলা হয়েছে"),
+              )
+            }
+          >
+            <Trash2 size={15} />
+            {L("Delete category", "খাত মুছুন")}
           </button>
         )}
       </form>
@@ -1685,48 +1863,79 @@ export default function Planner({
                 "এই টাকা আগেই আলাদা করা হয়েছে। বিল পরিশোধ করলে আবার কাটা হবে না।",
               )}
             </p>
-            {b.bills.map((r) => (
-              <div key={r.id} className="line spread">
-                {canStructure ? (
-                  <button
-                    className="row edit"
-                    onClick={() => open("bill", r.id)}
-                  >
-                    {title(r)}
-                    <Pencil size={14} />
-                  </button>
-                ) : (
-                  <span className="row edit">{title(r)}</span>
-                )}
-                {amount(r.amount)}
-                {canStructure ? (
-                  <button
-                    className="link"
-                    onClick={() =>
-                      void save(
-                        { type: "bill", ...r, paid: !r.paid },
-                        { type: "bill", ...r },
-                      )
-                    }
-                  >
-                    {r.paid ? (
-                      <>
-                        <Check size={16} />
-                        {L("Paid", "পরিশোধিত")}
-                      </>
-                    ) : (
-                      L("Mark paid", "পরিশোধ করুন")
-                    )}
-                  </button>
-                ) : (
-                  <small>
-                    {r.paid
-                      ? L("Paid", "পরিশোধিত")
-                      : L("Unpaid", "বাকি")}
-                  </small>
-                )}
-              </div>
-            ))}
+            {b.bills.map((r) => {
+              const daysUntil =
+                r.dueDay !== undefined ? r.dueDay - s.day : null;
+              return (
+                <div key={r.id} className="line spread">
+                  {canStructure ? (
+                    <button
+                      className="row edit"
+                      onClick={() => open("bill", r.id)}
+                    >
+                      <span>
+                        {title(r)}
+                        {r.dueDay !== undefined && (
+                          <small className="bill-due">
+                            {L("Due " + num(r.dueDay), num(r.dueDay) + " তারিখ")}
+                            {!r.paid && daysUntil !== null && daysUntil <= 5
+                              ? daysUntil < 0
+                                ? " · " + L("Overdue", "বাকি")
+                                : daysUntil === 0
+                                  ? " · " + L("Today", "আজ")
+                                  : " · " +
+                                    L(
+                                      "in " + daysUntil + "d",
+                                      num(daysUntil) + " দিনে",
+                                    )
+                              : ""}
+                          </small>
+                        )}
+                      </span>
+                      <Pencil size={14} />
+                    </button>
+                  ) : (
+                    <span className="row edit">
+                      <span>
+                        {title(r)}
+                        {r.dueDay !== undefined && (
+                          <small className="bill-due">
+                            {L("Due " + num(r.dueDay), num(r.dueDay) + " তারিখ")}
+                          </small>
+                        )}
+                      </span>
+                    </span>
+                  )}
+                  {amount(r.amount)}
+                  {canStructure ? (
+                    <button
+                      className="link"
+                      onClick={() =>
+                        void save(
+                          { type: "bill", ...r, paid: !r.paid },
+                          { type: "bill", ...r },
+                        )
+                      }
+                    >
+                      {r.paid ? (
+                        <>
+                          <Check size={16} />
+                          {L("Paid", "পরিশোধিত")}
+                        </>
+                      ) : (
+                        L("Mark paid", "পরিশোধ করুন")
+                      )}
+                    </button>
+                  ) : (
+                    <small>
+                      {r.paid
+                        ? L("Paid", "পরিশোধিত")
+                        : L("Unpaid", "বাকি")}
+                    </small>
+                  )}
+                </div>
+              );
+            })}
             {canStructure && (
               <button className="link" onClick={() => open("bill")}>
                 <Plus size={17} />
@@ -2022,12 +2231,42 @@ export default function Planner({
             )}
             {canStructure && (
               <>
+                {c.left < 0 &&
+                  ins.rebalance &&
+                  ins.rebalance.to.id === c.id && (
+                    <button
+                      className="primary center"
+                      disabled={busy}
+                      onClick={() =>
+                        void save(
+                          {
+                            type: "transfer",
+                            from: ins.rebalance!.from.id,
+                            to: c.id,
+                            amount: ins.rebalance!.amount,
+                          },
+                          undefined,
+                          L("Budget rebalanced", "বাজেট সমন্বয় হয়েছে"),
+                        )
+                      }
+                    >
+                      <ArrowLeftRight size={18} />
+                      {L(
+                        `Cover ${money(ins.rebalance.amount)} from ${title(ins.rebalance.from)}`,
+                        `${title(ins.rebalance.from)} থেকে ${money(ins.rebalance.amount)} আনুন`,
+                      )}
+                    </button>
+                  )}
                 <button
-                  className="primary center"
+                  className={
+                    c.left < 0 && ins.rebalance?.to.id === c.id
+                      ? "link"
+                      : "primary center"
+                  }
                   onClick={() => transfer(c.id)}
                 >
                   <ArrowLeftRight size={18} />
-                  {L("Move money here", "এই খাতে টাকা আনুন")}
+                  {L("Move money here", "অন্য খাত থেকে আনুন")}
                 </button>
                 <button className="link" onClick={() => open("limit", c.id)}>
                   <Pencil size={16} />
@@ -2117,23 +2356,177 @@ export default function Planner({
           </>,
         ];
       }
-      default:
+      default: {
+        const viewBudget = archivedBudget ?? b;
+        const vt = totals(viewBudget);
+        const vi = insights(viewBudget);
+        const currentYm = b.date.slice(0, 7);
+        const viewYm = viewBudget.date.slice(0, 7);
+        const isCurrentMonth = viewYm === currentYm;
+        const viewMonthName = new Date(
+          viewBudget.date + "T00:00:00Z",
+        ).toLocaleDateString(bn ? "bn-BD" : "en-GB", {
+          month: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        });
+        const priorSummary = months.find((m) => m.month < viewYm);
+        const momDiff =
+          priorSummary && priorSummary.spent > 0
+            ? vt.spent - priorSummary.spent
+            : null;
+        const momPct =
+          momDiff !== null && priorSummary && priorSummary.spent > 0
+            ? Math.round((Math.abs(momDiff) / priorSummary.spent) * 100)
+            : null;
+        const digest = buildFamilyDigest(viewBudget);
+        const waHref = `https://wa.me/?text=${encodeURIComponent(digest)}`;
         return [
-          month + L(" spending", " মাসের খরচ"),
+          viewMonthName,
           <>
-            {trend()}
-            {line(L("Budget", "মোট বাজেট"), s.pool)}
-            {line(L("Spent to date", "এ পর্যন্ত খরচ"), s.spent)}
-            {line(L("Remaining", "বাকি"), s.remaining)}
-            <button className="primary" onClick={() => open("budgets")}>
-              {L("Review budgets", "বাজেট দেখুন")}
-            </button>
-            <button className="link" onClick={() => open("history")}>
-              {L("All expenses", "সব খরচ")}
-              <ChevronRight size={16} />
-            </button>
+            {months.length > 1 && (
+              <div className="month-pills" role="tablist">
+                {months.slice(0, 6).map((m) => {
+                  const label = new Date(
+                    m.month + "-01T00:00:00Z",
+                  ).toLocaleDateString(bn ? "bn-BD" : "en-GB", {
+                    month: "short",
+                    year: "2-digit",
+                    timeZone: "UTC",
+                  });
+                  const selected = m.month === viewYm;
+                  return (
+                    <button
+                      key={m.month}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      className={"month-pill" + (selected ? " active" : "")}
+                      onClick={() => void selectInsightMonth(m.month)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {momDiff !== null && momPct !== null && priorSummary && (
+              <div className={"mom-chip" + (momDiff > 0 ? " risk" : "")}>
+                {momDiff <= 0
+                  ? L(
+                      `${money(-momDiff)} less than ${priorSummary.month} (${momPct}% lower)`,
+                      `${priorSummary.month}-এর চেয়ে ${money(-momDiff)} কম (${num(momPct)}%)`,
+                    )
+                  : L(
+                      `${money(momDiff)} more than ${priorSummary.month} (${momPct}% higher)`,
+                      `${priorSummary.month}-এর চেয়ে ${money(momDiff)} বেশি (${num(momPct)}%)`,
+                    )}
+              </div>
+            )}
+            {trend(viewBudget)}
+            {line(L("Budget", "মোট বাজেট"), vt.pool)}
+            {line(L("Spent", "খরচ"), vt.spent)}
+            {line(L("Remaining", "বাকি"), vt.remaining)}
+            {isCurrentMonth && (
+              <div className="insight-card">
+                <div className="spread">
+                  <small>{L("Daily average", "দৈনিক গড়")}</small>
+                  <b>{money(vi.dailyAvg)}/d</b>
+                </div>
+                <div className="spread">
+                  <small>{L("Projected month-end", "মাস শেষে সম্ভাব্য")}</small>
+                  <b className={vi.projectedRemaining < 0 ? "danger" : ""}>
+                    {money(Math.abs(vi.projectedRemaining))}{" "}
+                    {vi.projectedRemaining < 0
+                      ? L("over", "বেশি")
+                      : L("left", "বাকি")}
+                  </b>
+                </div>
+                {viewBudget.savings > 0 && (
+                  <small className={vi.savingsAtRisk > 0 ? "danger" : "muted"}>
+                    {vi.savingsAtRisk > 0
+                      ? L(
+                          `${money(vi.savingsAtRisk)} of your ${money(viewBudget.savings)} savings is at risk. Keep daily under ${money(vt.allowance)}.`,
+                          `এই হারে ${money(viewBudget.savings)} সঞ্চয়ের ${money(vi.savingsAtRisk)} ঝুঁকিতে। দৈনিক ${money(vt.allowance)}-এর মধ্যে থাকুন।`,
+                        )
+                      : L(
+                          `Your ${money(viewBudget.savings)} savings goal is on track.`,
+                          `আপনার ${money(viewBudget.savings)} সঞ্চয়ের লক্ষ্য ঠিক পথে আছে।`,
+                        )}
+                  </small>
+                )}
+              </div>
+            )}
+            {vi.byMember.some((m) => m.used > 0) && (
+              <div className="insight-block">
+                <h3>{L("By family member", "সদস্য অনুযায়ী খরচ")}</h3>
+                {vi.byMember
+                  .filter((m) => m.used > 0)
+                  .map((m) => (
+                    <div key={m.id} className="member-bar">
+                      <div className="spread">
+                        <span>{title(m)}</span>
+                        <small>
+                          {money(m.used)} · {num(Math.round(m.pct * 100))}%
+                        </small>
+                      </div>
+                      <span className="bar">
+                        <i
+                          style={{
+                            width: Math.min(100, m.pct * 100) + "%",
+                          }}
+                        />
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )}
+            {vi.unexpectedTotal > 0 &&
+              line(
+                L(
+                  `Unexpected needs (${vi.unexpectedCount})`,
+                  `অপ্রত্যাশিত খরচ (${num(vi.unexpectedCount)})`,
+                ),
+                vi.unexpectedTotal,
+              )}
+            <div className="row ws-actions">
+              <a
+                className="link"
+                href={waHref}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Share2 size={15} />
+                {L("Share on WhatsApp", "হোয়াটসঅ্যাপে শেয়ার")}
+              </a>
+              <button
+                type="button"
+                className="link"
+                onClick={() =>
+                  copyText(
+                    digest,
+                    L("Family summary copied", "সারাংশ কপি হয়েছে"),
+                  )
+                }
+              >
+                <Copy size={15} />
+                {L("Copy summary", "সারাংশ কপি")}
+              </button>
+            </div>
+            {isCurrentMonth && (
+              <>
+                <button className="primary" onClick={() => open("budgets")}>
+                  {L("Review budgets", "বাজেট দেখুন")}
+                </button>
+                <button className="link" onClick={() => open("history")}>
+                  {L("All expenses", "সব খরচ")}
+                  <ChevronRight size={16} />
+                </button>
+              </>
+            )}
           </>,
         ];
+      }
     }
   }
 
@@ -2301,7 +2694,7 @@ export default function Planner({
                   <ChevronRight className="end" size={17} />
                 </button>
               ) : (
-                alertCat && (
+                alertCat ? (
                   <button
                     className="alert"
                     onClick={() => open("category", alertCat.id)}
@@ -2313,16 +2706,47 @@ export default function Planner({
                         ? L("over", "বেশি")
                         : L("left", "বাকি")}
                       <small>
-                        {alertCat.left < 0
-                          ? L("Review the budget", "বাজেট দেখুন")
-                          : L(
-                              "For the next " + s.leftDays + " days",
-                              "আগামী " + num(s.leftDays) + " দিনের জন্য",
-                            )}
+                        {alertCat.left < 0 &&
+                        canStructure &&
+                        ins.rebalance?.to.id === alertCat.id
+                          ? L(
+                              `Tap to cover from ${title(ins.rebalance.from)}`,
+                              `${title(ins.rebalance.from)} থেকে সমন্বয় করুন`,
+                            )
+                          : alertCat.left < 0
+                            ? L("Review the budget", "বাজেট দেখুন")
+                            : L(
+                                "For the next " + s.leftDays + " days",
+                                "আগামী " + num(s.leftDays) + " দিনের জন্য",
+                              )}
                       </small>
                     </span>
                     <ChevronRight size={17} className="end" />
                   </button>
+                ) : (
+                  ins.upcomingBills[0] && (
+                    <button
+                      className="alert bill-alert"
+                      onClick={() => open("bills")}
+                    >
+                      <CalendarClock size={19} />
+                      <span>
+                        {title(ins.upcomingBills[0])} ·{" "}
+                        {money(ins.upcomingBills[0].amount)}
+                        <small>
+                          {ins.upcomingBills[0].daysUntil < 0
+                            ? L("Bill overdue · Mark paid", "বিল বাকি · পরিশোধ করুন")
+                            : ins.upcomingBills[0].daysUntil === 0
+                              ? L("Due today · Mark paid", "আজই বিল · পরিশোধ করুন")
+                              : L(
+                                  `Due in ${ins.upcomingBills[0].daysUntil} day(s)`,
+                                  `${num(ins.upcomingBills[0].daysUntil)} দিনের মধ্যে বিল`,
+                                )}
+                        </small>
+                      </span>
+                      <ChevronRight size={17} className="end" />
+                    </button>
+                  )
                 )
               )}
               <div className="section spread">
@@ -2333,10 +2757,15 @@ export default function Planner({
                 </button>
               </div>
               <div className="repeat">
-                {presets.map((p, i) => (
-                  <button key={p.en} className="row" onClick={() => add(i)}>
+                {quickChips.map((p) => (
+                  <button
+                    key={p.en + p.cat}
+                    className="row"
+                    disabled={busy}
+                    onClick={() => quickLog(p)}
+                  >
                     <span className={"tile " + p.cat}>
-                      <Icon id={i ? p.cat : "rickshaw"} />
+                      <Icon id={p.en === "Rickshaw" ? "rickshaw" : p.cat} />
                     </span>
                     <span>
                       {title(p)}

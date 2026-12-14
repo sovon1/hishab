@@ -1570,3 +1570,69 @@ button.risk {
   letter-spacing: 1.5px;
   margin-right: 8px;
 }
+
+/* Minimal insights, month switcher & bill due cues */
+.month-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.month-pill {
+  padding: 6px 12px;
+  min-height: 34px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--soft);
+  color: var(--mute);
+  border: 1px solid var(--line);
+}
+.month-pill.active {
+  background: var(--accent);
+  color: var(--inverse);
+  border-color: var(--accent);
+}
+.mom-chip {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.mom-chip.risk {
+  color: var(--danger);
+  background: var(--chip);
+}
+.insight-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.insight-block {
+  display: grid;
+  gap: 10px;
+}
+.insight-block h3 {
+  font-size: 15px;
+}
+.member-bar {
+  display: grid;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 560;
+}
+.bill-due {
+  display: block;
+  font-weight: 470;
+}
+.a .alert.bill-alert {
+  background: var(--soft);
+  color: var(--ink);
+}
+.a .alert.bill-alert small {
+  color: var(--mute);
+}

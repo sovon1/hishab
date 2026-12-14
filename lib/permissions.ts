@@ -5,7 +5,9 @@ export type Role = "owner" | "parent" | "member";
 const PARENT_ONLY_ACTIONS = new Set<Action["type"]>([
   "plan",
   "bill",
+  "removeBill",
   "category",
+  "removeCategory",
   "transfer",
   "member",
   "retire",

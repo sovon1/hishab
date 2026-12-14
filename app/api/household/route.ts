@@ -99,9 +99,15 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     const reason = e instanceof Error ? e.message : "unknown";
     if (
-      ["stale", "duplicate", "funds", "invalid", "last", "name"].includes(
-        reason,
-      )
+      [
+        "stale",
+        "duplicate",
+        "funds",
+        "invalid",
+        "last",
+        "name",
+        "in_use",
+      ].includes(reason)
     )
       return jsonError(reason, 409, req);
     console.error(

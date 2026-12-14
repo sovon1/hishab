@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import {
   apply,
   initial,
+  insights,
   dayInDhaka,
   totals,
   roll,
   type Action,
 } from "../lib/budget";
 import { parse } from "../lib/parse";
-import { access } from "../lib/database";
+import { access, getMonthBudget, listMonths } from "../lib/database";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -120,4 +121,93 @@ test("libSQL saves changes, isolates sessions and rejects competing edits", asyn
   const next = await access("a", "2027-01-01");
   assert.equal(next.rows.length, 0);
   assert.equal(totals(await access("a", date)).left, 100);
+});
+test("insights forecast, rebalance suggestion, frequent items, bill due dates, and full CRUD", async () => {
+  const over = apply(b, buy);
+  const ins = insights(over);
+  assert.ok(ins.dailyAvg > 0);
+  assert.ok(ins.byMember.length >= 4);
+  assert.equal(ins.upcomingBills[0]?.id, "utilities");
+  assert.equal(ins.rebalance?.to.id, "grocery");
+  assert.equal(ins.rebalance?.amount, 250);
+
+  // Unexpected expense + frequent item learning
+  const withUnexpected = apply(over, {
+    type: "expense",
+    edit: false,
+    confirm: true,
+    entry: {
+      id: "u1",
+      cat: "health",
+      who: "amma",
+      val: 500,
+      note: "Medicine",
+      date,
+      unexpected: true,
+    },
+  });
+  const withRepeat = apply(withUnexpected, {
+    type: "expense",
+    edit: false,
+    confirm: true,
+    entry: {
+      id: "u2",
+      cat: "health",
+      who: "amma",
+      val: 500,
+      note: "Medicine",
+      date,
+    },
+  });
+  const ins2 = insights(withRepeat);
+  assert.equal(ins2.unexpectedTotal, 500);
+  assert.equal(ins2.unexpectedCount, 1);
+  assert.ok(ins2.frequent.some((f) => f.note === "Medicine"));
+
+  // Delete bill and category (blocking in-use categories)
+  const noBill = apply(b, { type: "removeBill", id: "education" });
+  assert.equal(noBill.bills.length, 2);
+  assert.throws(
+    () => apply(b, { type: "removeCategory", id: "grocery" }),
+    /in_use/,
+  );
+  const noHealth = apply(b, { type: "removeCategory", id: "health" });
+  assert.equal(noHealth.categories.length, 4);
+
+  // Multi-month archive seeded & queryable in libSQL
+  process.env.DATABASE_URL =
+    "file:" +
+    join(mkdtempSync(join(tmpdir(), "daybreak-months-")), "test.db").replaceAll(
+      "\\",
+      "/",
+    );
+  const current = await access("fam1", date);
+  await access("fam1", date, {
+    version: current.version,
+    date,
+    action: {
+      type: "expense",
+      edit: false,
+      entry: {
+        id: "unexp1",
+        cat: "health",
+        who: "amma",
+        val: 320,
+        note: "Napa",
+        date,
+        unexpected: true,
+      },
+    },
+  });
+  const months = await listMonths("fam1");
+  assert.equal(months.length, 2);
+  assert.equal(months[0].month, "2026-12");
+  assert.equal(months[1].month, "2026-11");
+  const nov = await getMonthBudget("fam1", "2026-11");
+  assert.ok(nov && nov.rows.length > 0);
+  const dec = await getMonthBudget("fam1", "2026-12");
+  assert.equal(
+    dec?.rows.find((r) => r.id === "unexp1")?.unexpected,
+    true,
+  );
 });

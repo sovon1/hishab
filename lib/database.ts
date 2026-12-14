@@ -3,6 +3,8 @@ import {
   apply,
   initial,
   roll,
+  seedPreviousDemoMonth,
+  totals,
   type Action,
   type Budget,
   type Expense,
@@ -30,6 +32,7 @@ async function connect(url: string) {
  owner TEXT NOT NULL,month TEXT NOT NULL,id TEXT NOT NULL,
  cat TEXT NOT NULL,who TEXT NOT NULL,val INTEGER NOT NULL CHECK (val>0 AND val<=50000000),
  note TEXT NOT NULL,date TEXT NOT NULL,created INTEGER NOT NULL,
+ unexpected INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(owner,month,id), FOREIGN KEY(owner,month) REFERENCES plans(owner,month) ON DELETE CASCADE);
  CREATE INDEX IF NOT EXISTS chronological ON expenses(owner,month,date DESC,created DESC);
 
@@ -85,6 +88,14 @@ async function connect(url: string) {
  FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE CASCADE);
  CREATE INDEX IF NOT EXISTS idx_invites_household ON invites(household_id);
 `);
+  // Backward-compatible migration for existing SQLite / Turso databases.
+  try {
+    await client.execute(
+      "ALTER TABLE expenses ADD COLUMN unexpected INTEGER NOT NULL DEFAULT 0",
+    );
+  } catch {
+    // Column already exists.
+  }
   return client;
 }
 
@@ -157,7 +168,7 @@ export async function saveBudgetInTx(
   if (changed.length)
     await tx.batch(
       changed.map((r) => ({
-        sql: "INSERT OR REPLACE INTO expenses(owner,month,id,cat,who,val,note,date,created) VALUES (?,?,?,?,?,?,?,?,?)",
+        sql: "INSERT OR REPLACE INTO expenses(owner,month,id,cat,who,val,note,date,created,unexpected) VALUES (?,?,?,?,?,?,?,?,?,?)",
         args: [
           owner,
           month,
@@ -168,6 +179,7 @@ export async function saveBudgetInTx(
           r.note,
           r.date,
           r.created,
+          r.unexpected ? 1 : 0,
         ],
       })),
     );
@@ -192,10 +204,19 @@ export async function loadBudgetInTx(
       row.month === month
         ? (
             await tx.execute({
-              sql: "SELECT id,cat,who,val,note,date,created FROM expenses WHERE owner=? AND month=? ORDER BY date DESC,created DESC",
+              sql: "SELECT id,cat,who,val,note,date,created,unexpected FROM expenses WHERE owner=? AND month=? ORDER BY date DESC,created DESC",
               args: [owner, month],
             })
-          ).rows.map((r) => ({ ...r }) as unknown as Expense)
+          ).rows.map((r) => ({
+            id: String(r.id),
+            cat: String(r.cat),
+            who: String(r.who),
+            val: Number(r.val),
+            note: String(r.note),
+            date: String(r.date),
+            created: Number(r.created),
+            ...(Number(r.unexpected) ? { unexpected: true } : {}),
+          }) as Expense)
         : [];
     data = roll(
       {
@@ -217,7 +238,21 @@ export function access(
   return withWriteTx(async (tx) => {
     const { data: loaded, needsSave } = await loadBudgetInTx(tx, owner, date);
     let data = loaded;
-    if (needsSave) await saveBudgetInTx(tx, owner, data);
+    if (needsSave) {
+      // For brand-new demo households, also seed the prior month so month comparison works immediately.
+      if (data.demo && data.version === 0) {
+        const [anyPrior] = (
+          await tx.execute({
+            sql: "SELECT 1 FROM plans WHERE owner=? LIMIT 1",
+            args: [owner],
+          })
+        ).rows;
+        if (!anyPrior) {
+          await saveBudgetInTx(tx, owner, seedPreviousDemoMonth(date));
+        }
+      }
+      await saveBudgetInTx(tx, owner, data);
+    }
     if (command) {
       if (command.version !== data.version || command.date !== date)
         throw Error("stale");
@@ -226,6 +261,92 @@ export function access(
     }
     return data;
   });
+}
+
+export type MonthSummary = {
+  month: string;
+  spent: number;
+  pool: number;
+  income: number;
+  savings: number;
+  count: number;
+};
+
+export async function listMonths(owner: string): Promise<MonthSummary[]> {
+  const client = await getClient();
+  const plans = (
+    await client.execute({
+      sql: "SELECT month, version, settings FROM plans WHERE owner=? ORDER BY month DESC LIMIT 24",
+      args: [owner],
+    })
+  ).rows;
+  if (!plans.length) return [];
+
+  const totalsRows = (
+    await client.execute({
+      sql: "SELECT month, SUM(val) AS spent, COUNT(*) AS cnt FROM expenses WHERE owner=? GROUP BY month",
+      args: [owner],
+    })
+  ).rows;
+  const spentMap = new Map(
+    totalsRows.map((r) => [
+      String(r.month),
+      { spent: Number(r.spent ?? 0), count: Number(r.cnt ?? 0) },
+    ]),
+  );
+
+  return plans.map((p) => {
+    const month = String(p.month);
+    const settings = JSON.parse(String(p.settings)) as Omit<
+      Budget,
+      "rows" | "version"
+    >;
+    const t = totals({ ...settings, version: Number(p.version), rows: [] });
+    const stat = spentMap.get(month) ?? { spent: 0, count: 0 };
+    return {
+      month,
+      spent: stat.spent,
+      pool: t.pool,
+      income: settings.income,
+      savings: settings.savings,
+      count: stat.count,
+    };
+  });
+}
+
+export async function getMonthBudget(
+  owner: string,
+  month: string,
+): Promise<Budget | null> {
+  if (!/^\d{4}-\d{2}$/.test(month)) return null;
+  const client = await getClient();
+  const [row] = (
+    await client.execute({
+      sql: "SELECT month, version, settings FROM plans WHERE owner=? AND month=? LIMIT 1",
+      args: [owner, month],
+    })
+  ).rows;
+  if (!row) return null;
+  const expenses = (
+    await client.execute({
+      sql: "SELECT id,cat,who,val,note,date,created,unexpected FROM expenses WHERE owner=? AND month=? ORDER BY date DESC,created DESC",
+      args: [owner, month],
+    })
+  ).rows.map((r) => ({
+    id: String(r.id),
+    cat: String(r.cat),
+    who: String(r.who),
+    val: Number(r.val),
+    note: String(r.note),
+    date: String(r.date),
+    created: Number(r.created),
+    ...(Number(r.unexpected) ? { unexpected: true } : {}),
+  }) as Expense);
+  return {
+    ...JSON.parse(String(row.settings)),
+    version: Number(row.version),
+    rows: expenses,
+  };
 }
 
 export async function getPlanVersion(owner: string, date: string): Promise<number> {
