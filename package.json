@@ -8,6 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
+    "migrate:turso": "tsx scripts/migrate-to-turso.ts",
     "apk": "powershell -NoProfile -ExecutionPolicy Bypass -File android/build.ps1"
   },
   "engines": {

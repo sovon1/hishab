@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "npm run build",
+  "regions": ["bom1"],
+  "functions": {
+    "app/api/household/stream/route.ts": {
+      "maxDuration": 60
+    }
+  }
+}

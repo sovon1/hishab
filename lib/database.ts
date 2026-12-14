@@ -14,7 +14,10 @@ let connectedUrl: string | undefined;
 async function connect(url: string) {
   const client = createClient({
     url,
-    authToken: process.env.DATABASE_AUTH_TOKEN || undefined,
+    authToken:
+      process.env.DATABASE_AUTH_TOKEN ||
+      process.env.TURSO_AUTH_TOKEN ||
+      undefined,
   });
   if (url.startsWith("file:")) {
     await client.execute("PRAGMA busy_timeout = 5000");
@@ -86,7 +89,10 @@ async function connect(url: string) {
 }
 
 export async function getClient(): Promise<Client> {
-  const url = process.env.DATABASE_URL || "file:./daybreak.db";
+  const url =
+    process.env.DATABASE_URL ||
+    process.env.TURSO_DATABASE_URL ||
+    "file:./daybreak.db";
   if (connectedUrl !== url) {
     connection = undefined;
     connectedUrl = url;

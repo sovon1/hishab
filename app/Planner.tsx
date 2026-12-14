@@ -36,6 +36,7 @@ import {
   Trash2,
   Pencil,
   RotateCcw,
+  LogIn,
 } from "lucide-react";
 import {
   type Label,
@@ -48,7 +49,30 @@ import {
   apply,
 } from "../lib/budget";
 import { parse, digits } from "../lib/parse";
-import { download, request, storageKey } from "../lib/client";
+import {
+  connectHouseholdStream,
+  createAuthApi,
+  createWorkspaceApi,
+  download,
+  flushOutbox,
+  getPendingOutbox,
+  getServerUrl,
+  isNativeCloudSession,
+  request,
+  setServerUrl,
+  storageKey,
+  type AuthState,
+  type InvitePreview,
+  type WorkspaceDetails,
+} from "../lib/client";
+import { canEditStructure, type Role } from "../lib/permissions";
+import {
+  AuthSheet,
+  InviteSheet,
+  JoinSheet,
+  NewHouseholdSheet,
+  WorkspacePanel,
+} from "./WorkspaceSheets";
 
 const presets = [
   { en: "Rickshaw", bn: "রিকশা", val: 60, cat: "transport" },
@@ -89,6 +113,50 @@ const errors: Record<string, [string, string]> = {
   voice: [
     "Couldn’t hear that. Try typing instead.",
     "শোনা যায়নি। লিখে চেষ্টা করুন।",
+  ],
+  forbidden: [
+    "Your role doesn’t allow this change. Ask a Parent or Owner.",
+    "আপনার ভূমিকায় এই পরিবর্তনের অনুমতি নেই। অভিভাবক বা মালিককে জানান।",
+  ],
+  unauthorized: ["Please sign in first.", "আগে লগইন করুন।"],
+  bad_credentials: [
+    "Wrong email or password.",
+    "ইমেইল বা পাসওয়ার্ড সঠিক নয়।",
+  ],
+  email_taken: [
+    "An account with this email already exists.",
+    "এই ইমেইল দিয়ে আগেই অ্যাকাউন্ট খোলা হয়েছে।",
+  ],
+  invite_invalid: ["Invite code not found.", "আমন্ত্রণ কোড পাওয়া যায়নি।"],
+  invite_revoked: ["This invite was revoked.", "এই আমন্ত্রণ বাতিল করা হয়েছে।"],
+  invite_expired: ["This invite has expired.", "এই আমন্ত্রণের মেয়াদ শেষ।"],
+  invite_used: [
+    "This invite has reached its usage limit.",
+    "এই আমন্ত্রণের ব্যবহার সীমা শেষ।",
+  ],
+  last_owner: [
+    "Keep at least one household Owner.",
+    "অন্তত একজন পরিবারের মালিক থাকতে হবে।",
+  ],
+  google_unconfigured: [
+    "Google login needs GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in .env.",
+    "গুগল লগইনের জন্য .env-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET দরকার।",
+  ],
+  google_cancelled: [
+    "Google sign-in was cancelled.",
+    "গুগল লগইন বাতিল হয়েছে।",
+  ],
+  google_failed: [
+    "Couldn’t complete Google sign-in. Please try again.",
+    "গুগল লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।",
+  ],
+  google_unverified: [
+    "Your Google email must be verified to sign in.",
+    "লগইনের জন্য গুগল ইমেইল যাচাই করা থাকতে হবে।",
+  ],
+  no_server: [
+    "Enter your Daybreak server URL to connect.",
+    "সংযুক্ত হতে ডেব্রেক সার্ভারের লিংক দিন।",
   ],
 };
 const readNumber = (value: string) =>
@@ -161,10 +229,20 @@ export default function Planner({ native = false }: { native?: boolean }) {
     [to, setTo] = useState(""),
     [value, setValue] = useState("");
   const [voice, setVoice] = useState(false);
+  const [auth, setAuth] = useState<AuthState | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspaceDetails | null>(null);
+  const [live, setLive] = useState(false);
+  const [serverUrl, setServerUrlState] = useState("");
+  const [pendingCount, setPendingCount] = useState(0);
+  const [pendingInvite, setPendingInvite] = useState<InvitePreview | null>(null);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const authApi = createAuthApi(native);
+  const workspaceApi = createWorkspaceApi(native);
   const mic = useRef<Speech | null>(null),
     dialog = useRef<HTMLDialogElement>(null),
     scroller = useRef<HTMLDivElement>(null),
-    locked = useRef(false);
+    locked = useRef(false),
+    dataVersionRef = useRef<number>(-1);
   const current = stack.at(-1),
     page = current?.page,
     id = current?.id;
@@ -172,13 +250,43 @@ export default function Planner({ native = false }: { native?: boolean }) {
   const title = (item: Label) => (bn ? item.bn : item.en);
   const num = (n: number) => n.toLocaleString(bn ? "bn-BD" : "en-IN");
   const money = (n: number) => (n < 0 ? "−" : "") + "৳" + num(Math.abs(n));
+  const currentRole: Role = auth?.authenticated
+    ? (workspace?.role ?? auth.role ?? "member")
+    : "owner";
+  const canStructure = canEditStructure(currentRole);
+  const canReset = currentRole === "owner";
   function remember(d: Budget) {
+    dataVersionRef.current = d.version;
     setData(d);
     setOffline(false);
-    if (!native)
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(d));
-      } catch {}
+    setPendingCount(getPendingOutbox().length);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(d));
+    } catch {}
+  }
+  async function refreshWorkspace(nextAuth?: AuthState | null) {
+    const activeAuth = nextAuth ?? auth;
+    if (!activeAuth?.authenticated) {
+      setWorkspace(null);
+      return;
+    }
+    try {
+      const ws = await workspaceApi.details();
+      setWorkspace(ws);
+      setAuth((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeHouseholdId: ws.activeHouseholdId,
+              role: ws.role,
+              memberId: ws.memberId,
+              households: ws.households,
+            }
+          : prev,
+      );
+    } catch {
+      // Non-fatal; workspace details reload when opening Family sheet.
+    }
   }
   async function load(first = false) {
     if (locked.current) return;
@@ -187,7 +295,7 @@ export default function Planner({ native = false }: { native?: boolean }) {
       const d = await (first ? (firstLoad ??= start()) : start());
       if (!locked.current) remember(d);
     } catch {
-      if (!native) {
+      if (!native || isNativeCloudSession(native)) {
         setOffline(true);
         try {
           const saved = localStorage.getItem(storageKey);
@@ -197,15 +305,88 @@ export default function Planner({ native = false }: { native?: boolean }) {
       setError("database");
     }
   }
+  async function handleSyncNow() {
+    if (locked.current) return;
+    locked.current = true;
+    setBusy(true);
+    try {
+      const res = await flushOutbox(native);
+      setPendingCount(res.remaining);
+      if (res.budget) {
+        remember(res.budget);
+        setToast({
+          msg: L(
+            `Synced ${res.synced} offline change(s)`,
+            `${res.synced}টি অফলাইন পরিবর্তন সিঙ্ক হয়েছে`,
+          ),
+        });
+      }
+    } catch {
+      setOffline(true);
+      setError("offline");
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
+  }
   useEffect(() => {
     setBn(localStorage.getItem("bn") === "1");
     setNight(localStorage.getItem("night") === "1");
+    setServerUrlState(getServerUrl());
+    setPendingCount(getPendingOutbox().length);
     const w = window as SpeechWindow;
     setVoice(!native && !!(w.SpeechRecognition || w.webkitSpeechRecognition));
     void load(true);
+    const params = !native ? new URLSearchParams(window.location.search) : null;
+    const inviteParam = params?.get("invite")?.trim();
+    const authErrParam = params?.get("auth_error")?.trim();
+    if (!native && params && authErrParam) {
+      setError(authErrParam in errors ? authErrParam : "google_failed");
+      params.delete("auth_error");
+      const nextQuery = params.toString();
+      history.replaceState(
+        null,
+        "",
+        location.pathname + (nextQuery ? "?" + nextQuery : ""),
+      );
+    }
+    if (!native || isNativeCloudSession(native)) {
+      void authApi
+        .me()
+        .then(async (state) => {
+          setAuth(state);
+          if (state.authenticated) void refreshWorkspace(state);
+          if (!native && params && inviteParam) {
+            params.delete("invite");
+            const nextQuery = params.toString();
+            history.replaceState(
+              null,
+              "",
+              location.pathname + (nextQuery ? "?" + nextQuery : ""),
+            );
+            try {
+              const preview = await workspaceApi.previewInvite(inviteParam);
+              setPendingInvite(preview);
+              setStack([{ page: state.authenticated ? "join" : "auth" }]);
+            } catch (e) {
+              setError(
+                e instanceof Error && e.message in errors
+                  ? e.message
+                  : "invite_invalid",
+              );
+            }
+          }
+        })
+        .catch(() => {});
+    }
     const reconnect = () => {
       setError("");
       void load();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && !locked.current) {
+        void load();
+      }
     };
     const ready = (e: Event) => {
       e.preventDefault();
@@ -229,14 +410,71 @@ export default function Planner({ native = false }: { native?: boolean }) {
             .catch(() => {});
       }
       window.addEventListener("beforeinstallprompt", ready);
-      window.addEventListener("online", reconnect);
     }
+    window.addEventListener("online", reconnect);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.removeEventListener("beforeinstallprompt", ready);
       window.removeEventListener("online", reconnect);
+      document.removeEventListener("visibilitychange", onVisible);
       mic.current?.abort();
     };
   }, []);
+  useEffect(() => {
+    if (!data) return;
+    if (native && !auth?.authenticated) {
+      setLive(false);
+      return;
+    }
+    return connectHouseholdStream(native, {
+      onConnected: () => setLive(true),
+      onDisconnect: () => setLive(false),
+      onSync: (payload) => {
+        if (payload.kind === "workspace") {
+          void authApi
+            .me()
+            .then((s) => {
+              setAuth(s);
+              if (s.authenticated) void refreshWorkspace(s);
+            })
+            .catch(() => {});
+          void load();
+          if (!payload.self && payload.actorName) {
+            setToast({
+              msg: L(
+                `${payload.actorName} updated the family workspace`,
+                `${payload.actorName} পরিবার আপডেট করেছেন`,
+              ),
+            });
+          }
+          return;
+        }
+        if (
+          !payload.self &&
+          typeof payload.version === "number" &&
+          payload.version > dataVersionRef.current
+        ) {
+          void load();
+          setToast({
+            msg: payload.actorName
+              ? L(
+                  `Live sync · ${payload.actorName} updated the budget`,
+                  `লাইভ সিঙ্ক · ${payload.actorName} হিসাব আপডেট করেছেন`,
+                )
+              : L(
+                  "Live sync · Budget updated",
+                  "লাইভ সিঙ্ক · হিসাব আপডেট হয়েছে",
+                ),
+          });
+        }
+      },
+    });
+  }, [native, !!data, auth?.authenticated, auth?.activeHouseholdId, serverUrl]);
+  useEffect(() => {
+    if (page === "family" && auth?.authenticated) {
+      void refreshWorkspace();
+    }
+  }, [native, page, auth?.authenticated, auth?.activeHouseholdId]);
   useEffect(() => {
     const timer = setInterval(() => {
       if (data && !page && data.date !== dayInDhaka()) void load();
@@ -367,7 +605,11 @@ export default function Planner({ native = false }: { native?: boolean }) {
           : "",
     );
     setDate(r?.date || b.date);
-    setMember(r?.who || active[0].id);
+    const linked =
+      auth?.memberId && active.some((m) => m.id === auth.memberId)
+        ? auth.memberId
+        : active[0].id;
+    setMember(r?.who || linked);
     setCat(r?.cat || q?.cat || c || "other");
     setManual(!!c || !!r);
     setDuplicate(false);
@@ -403,13 +645,220 @@ export default function Planner({ native = false }: { native?: boolean }) {
       setError("voice");
     }
   }
+  async function runWorkspaceAction<T>(
+    fn: () => Promise<T>,
+    onDone?: (result: T) => void | Promise<void>,
+  ) {
+    if (locked.current) return;
+    setError("");
+    locked.current = true;
+    setBusy(true);
+    try {
+      const result = await fn();
+      await onDone?.(result);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : "database";
+      setError(reason in errors ? reason : "database");
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
+  }
+  async function handleLogin(
+    email: string,
+    password: string,
+    inviteCode?: string,
+  ) {
+    await runWorkspaceAction(
+      () => authApi.login({ email, password, inviteCode }),
+      async (nextAuth) => {
+        const merged = {
+          ...nextAuth,
+          googleEnabled: auth?.googleEnabled ?? false,
+        };
+        setAuth(merged);
+        setPendingInvite(null);
+        await refreshWorkspace(merged);
+        const fresh = await request(native);
+        remember(fresh);
+        setStack([]);
+        setToast({
+          msg: L(
+            `Welcome back, ${nextAuth.user?.name ?? ""}`,
+            `স্বাগতম, ${nextAuth.user?.name ?? ""}`,
+          ),
+        });
+      },
+    );
+  }
+  async function handleRegister(
+    name: string,
+    email: string,
+    password: string,
+    inviteCode?: string,
+  ) {
+    await runWorkspaceAction(
+      () => authApi.register({ name, email, password, inviteCode }),
+      async (nextAuth) => {
+        const merged = {
+          ...nextAuth,
+          googleEnabled: auth?.googleEnabled ?? false,
+        };
+        setAuth(merged);
+        setPendingInvite(null);
+        await refreshWorkspace(merged);
+        const fresh = await request(native);
+        remember(fresh);
+        setStack([]);
+        setToast({
+          msg: inviteCode
+            ? L("Joined family workspace", "পরিবারে যুক্ত হয়েছেন")
+            : L("Account created", "অ্যাকাউন্ট তৈরি হয়েছে"),
+        });
+      },
+    );
+  }
+  async function handleLogout() {
+    await runWorkspaceAction(
+      () => authApi.logout(),
+      async () => {
+        setAuth((prev) => ({
+          authenticated: false,
+          googleEnabled: prev?.googleEnabled ?? false,
+        }));
+        setWorkspace(null);
+        const fresh = await request(native);
+        remember(fresh);
+        setStack([]);
+        setToast({ msg: L("Signed out", "লগআউট হয়েছে") });
+      },
+    );
+  }
+  function applyWorkspaceUpdate(ws: WorkspaceDetails) {
+    setWorkspace(ws);
+    setAuth((prev) =>
+      prev
+        ? {
+            ...prev,
+            activeHouseholdId: ws.activeHouseholdId,
+            role: ws.role,
+            memberId: ws.memberId,
+            households: ws.households,
+          }
+        : prev,
+    );
+  }
+  async function handleSwitchHousehold(householdId: string) {
+    await runWorkspaceAction(
+      () => workspaceApi.switchTo(householdId),
+      async (ws) => {
+        applyWorkspaceUpdate(ws);
+        const fresh = await request(native);
+        remember(fresh);
+        setToast({ msg: L("Switched household", "পরিবার বদলেছে") });
+      },
+    );
+  }
+  async function handleCreateHousehold(
+    nameEn: string,
+    nameBn: string,
+    demo: boolean,
+  ) {
+    await runWorkspaceAction(
+      () => workspaceApi.create(nameEn, nameBn, demo),
+      async (ws) => {
+        applyWorkspaceUpdate(ws);
+        const fresh = await request(native);
+        remember(fresh);
+        setStack([]);
+        setToast({ msg: L("Household created", "নতুন পরিবার তৈরি হয়েছে") });
+      },
+    );
+  }
+  async function handleCreateInvite(inviteRole: "parent" | "member") {
+    await runWorkspaceAction(
+      () => workspaceApi.createInvite(inviteRole),
+      async () => {
+        await refreshWorkspace();
+        setToast({ msg: L("Invite link created", "আমন্ত্রণ লিংক তৈরি হয়েছে") });
+      },
+    );
+  }
+  async function handleRevokeInvite(code: string) {
+    await runWorkspaceAction(
+      () => workspaceApi.revokeInvite(code),
+      async () => {
+        await refreshWorkspace();
+        setToast({ msg: L("Invite revoked", "আমন্ত্রণ বাতিল হয়েছে") });
+      },
+    );
+  }
+  async function handlePreviewInvite(code: string) {
+    await runWorkspaceAction(
+      () => workspaceApi.previewInvite(code),
+      (preview) => {
+        setPendingInvite(preview);
+      },
+    );
+  }
+  async function handleJoinInvite(code: string) {
+    await runWorkspaceAction(
+      () => workspaceApi.join(code),
+      async (ws) => {
+        applyWorkspaceUpdate(ws);
+        setPendingInvite(null);
+        const fresh = await request(native);
+        remember(fresh);
+        setStack([]);
+        setToast({ msg: L("Joined shared family", "পরিবারে যুক্ত হয়েছেন") });
+      },
+    );
+  }
+  async function handleUpdateMember(
+    userId: string,
+    patch: { role?: Role; memberId?: string | null },
+  ) {
+    await runWorkspaceAction(
+      () => workspaceApi.updateMember({ userId, ...patch }),
+      (ws) => {
+        applyWorkspaceUpdate(ws);
+        setToast({ msg: L("Permissions updated", "অনুমতি আপডেট হয়েছে") });
+      },
+    );
+  }
+  async function handleRemoveMember(userId: string) {
+    await runWorkspaceAction(
+      () => workspaceApi.removeMember(userId),
+      async (res) => {
+        if ("leftAll" in res) {
+          await authApi.logout().catch(() => {});
+          setAuth((prev) => ({
+            authenticated: false,
+            googleEnabled: prev?.googleEnabled ?? false,
+          }));
+          setWorkspace(null);
+        } else {
+          applyWorkspaceUpdate(res);
+        }
+        const fresh = await request(native);
+        remember(fresh);
+        setToast({ msg: L("Updated family access", "পরিবারের অ্যাক্সেস আপডেট হয়েছে") });
+      },
+    );
+  }
+  function copyText(text: string, msg: string) {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(() => {});
+    }
+    setToast({ msg });
+  }
   async function save(
     a: Action,
     undo?: Action,
     msg = L("Saved", "সংরক্ষিত হয়েছে"),
   ) {
     if (locked.current) return;
-    if (offline) {
+    if (offline && !native) {
       setError("offline");
       return;
     }
@@ -418,10 +867,22 @@ export default function Planner({ native = false }: { native?: boolean }) {
     setBusy(true);
     try {
       apply(b, a);
+      const beforePending = getPendingOutbox().length;
       const fresh = await request(native, b, a);
+      const afterPending = getPendingOutbox().length;
       remember(fresh);
+      if (afterPending > beforePending) {
+        setOffline(true);
+        setToast({
+          msg: L(
+            "Saved offline · will sync automatically",
+            "অফলাইনে সংরক্ষিত · অনলাইন হলে সিঙ্ক হবে",
+          ),
+        });
+      } else {
+        setToast({ msg, undo });
+      }
       setStack([]);
-      setToast({ msg, undo });
       if (a.type === "expense" || a.type === "reset")
         scroller.current?.scrollTo({ top: 0 });
     } catch (e) {
@@ -937,13 +1398,67 @@ export default function Planner({ native = false }: { native?: boolean }) {
         {title(c)}
       </option>
     ));
-    const planLink = (
+    const planLink = canStructure ? (
       <button className="link" onClick={() => open("plan")}>
         <Pencil size={16} />
         {L("Edit income & savings", "আয় ও সঞ্চয় পরিবর্তন")}
       </button>
-    );
+    ) : null;
     switch (page) {
+      case "auth":
+        return [
+          L("Family account", "পারিবারিক অ্যাকাউন্ট"),
+          <AuthSheet
+            key={authMode + (pendingInvite?.code ?? "")}
+            L={L}
+            busy={busy}
+            native={native}
+            googleEnabled={auth?.googleEnabled ?? false}
+            serverUrl={serverUrl}
+            onSaveServerUrl={(u) => setServerUrlState(setServerUrl(u))}
+            initialMode={authMode}
+            pendingInvite={pendingInvite}
+            onLogin={handleLogin}
+            onRegister={handleRegister}
+          />,
+        ];
+      case "invite":
+        return [
+          L("Invite family", "পরিবারে আমন্ত্রণ"),
+          <InviteSheet
+            key="invite"
+            L={L}
+            busy={busy}
+            role={currentRole}
+            serverUrl={serverUrl}
+            workspace={workspace}
+            onCreateInvite={handleCreateInvite}
+            onRevokeInvite={handleRevokeInvite}
+            onCopy={copyText}
+          />,
+        ];
+      case "join":
+        return [
+          L("Join a family", "পরিবারে যোগ দিন"),
+          <JoinSheet
+            key={pendingInvite?.code ?? "join"}
+            L={L}
+            busy={busy}
+            preview={pendingInvite}
+            onPreview={handlePreviewInvite}
+            onJoin={handleJoinInvite}
+          />,
+        ];
+      case "new-household":
+        return [
+          L("New household", "নতুন পরিবার"),
+          <NewHouseholdSheet
+            key="new-household"
+            L={L}
+            busy={busy}
+            onCreate={handleCreateHousehold}
+          />,
+        ];
       case "add":
         return [
           editing
@@ -1117,35 +1632,52 @@ export default function Planner({ native = false }: { native?: boolean }) {
             </p>
             {b.bills.map((r) => (
               <div key={r.id} className="line spread">
-                <button className="row edit" onClick={() => open("bill", r.id)}>
-                  {title(r)}
-                  <Pencil size={14} />
-                </button>
+                {canStructure ? (
+                  <button
+                    className="row edit"
+                    onClick={() => open("bill", r.id)}
+                  >
+                    {title(r)}
+                    <Pencil size={14} />
+                  </button>
+                ) : (
+                  <span className="row edit">{title(r)}</span>
+                )}
                 {amount(r.amount)}
-                <button
-                  className="link"
-                  onClick={() =>
-                    void save(
-                      { type: "bill", ...r, paid: !r.paid },
-                      { type: "bill", ...r },
-                    )
-                  }
-                >
-                  {r.paid ? (
-                    <>
-                      <Check size={16} />
-                      {L("Paid", "পরিশোধিত")}
-                    </>
-                  ) : (
-                    L("Mark paid", "পরিশোধ করুন")
-                  )}
-                </button>
+                {canStructure ? (
+                  <button
+                    className="link"
+                    onClick={() =>
+                      void save(
+                        { type: "bill", ...r, paid: !r.paid },
+                        { type: "bill", ...r },
+                      )
+                    }
+                  >
+                    {r.paid ? (
+                      <>
+                        <Check size={16} />
+                        {L("Paid", "পরিশোধিত")}
+                      </>
+                    ) : (
+                      L("Mark paid", "পরিশোধ করুন")
+                    )}
+                  </button>
+                ) : (
+                  <small>
+                    {r.paid
+                      ? L("Paid", "পরিশোধিত")
+                      : L("Unpaid", "বাকি")}
+                  </small>
+                )}
               </div>
             ))}
-            <button className="link" onClick={() => open("bill")}>
-              <Plus size={17} />
-              {L("Add bill", "বিল যোগ করুন")}
-            </button>
+            {canStructure && (
+              <button className="link" onClick={() => open("bill")}>
+                <Plus size={17} />
+                {L("Add bill", "বিল যোগ করুন")}
+              </button>
+            )}
             {line(L("Savings target", "সঞ্চয়ের লক্ষ্য"), b.savings)}
             {line(L("Set aside", "আলাদা রাখা হয়েছে"), s.reserved)}
             {planLink}
@@ -1155,6 +1687,29 @@ export default function Planner({ native = false }: { native?: boolean }) {
         return [
           title(b),
           <>
+            <WorkspacePanel
+              L={L}
+              title={title}
+              native={native}
+              auth={auth}
+              workspace={workspace}
+              budget={b}
+              live={live}
+              pendingCount={pendingCount}
+              busy={busy}
+              onOpenAuth={(mode = "login") => {
+                setAuthMode(mode);
+                open("auth");
+              }}
+              onOpenInvite={() => open("invite")}
+              onOpenJoin={() => open("join")}
+              onOpenNewHousehold={() => open("new-household")}
+              onSwitchHousehold={handleSwitchHousehold}
+              onUpdateMember={handleUpdateMember}
+              onRemoveMember={handleRemoveMember}
+              onSyncNow={handleSyncNow}
+              onLogout={handleLogout}
+            />
             <p>{L("Today’s spending by member", "আজ কে কত খরচ করেছেন")}</p>
             {b.members
               .filter(
@@ -1162,26 +1717,42 @@ export default function Planner({ native = false }: { native?: boolean }) {
                   m.active ||
                   b.rows.some((r) => r.date === b.date && r.who === m.id),
               )
-              .map((m) => (
-                <button
-                  key={m.id}
-                  className="line spread full"
-                  onClick={() => open("member", m.id)}
-                >
-                  {title(m)}
-                  {!m.active && L(" (removed)", " (সরানো)")}
-                  {amount(
-                    b.rows
-                      .filter((r) => r.who === m.id && r.date === b.date)
-                      .reduce((v, r) => v + r.val, 0),
-                  )}
-                  <Pencil size={15} />
-                </button>
-              ))}
-            <button className="link" onClick={() => open("member")}>
-              <Plus size={16} />
-              {L("Add member", "সদস্য যোগ করুন")}
-            </button>
+              .map((m) =>
+                canStructure ? (
+                  <button
+                    key={m.id}
+                    className="line spread full"
+                    onClick={() => open("member", m.id)}
+                  >
+                    {title(m)}
+                    {!m.active && L(" (removed)", " (সরানো)")}
+                    {amount(
+                      b.rows
+                        .filter((r) => r.who === m.id && r.date === b.date)
+                        .reduce((v, r) => v + r.val, 0),
+                    )}
+                    <Pencil size={15} />
+                  </button>
+                ) : (
+                  <div key={m.id} className="line spread full">
+                    <span>
+                      {title(m)}
+                      {!m.active && L(" (removed)", " (সরানো)")}
+                    </span>
+                    {amount(
+                      b.rows
+                        .filter((r) => r.who === m.id && r.date === b.date)
+                        .reduce((v, r) => v + r.val, 0),
+                    )}
+                  </div>
+                ),
+              )}
+            {canStructure && (
+              <button className="link" onClick={() => open("member")}>
+                <Plus size={16} />
+                {L("Add member", "সদস্য যোগ করুন")}
+              </button>
+            )}
             {planLink}
             <button className="link" onClick={() => open("history")}>
               {L("Expense history", "খরচের ইতিহাস")}
@@ -1189,15 +1760,25 @@ export default function Planner({ native = false }: { native?: boolean }) {
             </button>
             <h3>{L("Daybreak", "ডেব্রেক")}</h3>
             <p className="muted">
-              {native
-                ? L(
-                    "This budget stays on this device.",
-                    "এই হিসাব এই ডিভাইসেই থাকবে।",
-                  )
-                : L(
-                    "This browser opens your household. Export expenses before clearing site data. The Android app keeps a separate offline budget.",
-                    "এই ব্রাউজারেই আপনার হিসাব খুলবে। সাইটের তথ্য মুছে ফেলার আগে খরচ রপ্তানি করুন। অ্যান্ড্রয়েড অ্যাপে আলাদা অফলাইন হিসাব থাকে।",
-                  )}
+              {auth?.authenticated
+                ? native
+                  ? L(
+                      "Cloud sync active · Expenses sync with your web family and queue offline when you lose signal.",
+                      "ক্লাউড সিঙ্ক চালু · খরচ ওয়েব পরিবারের সাথে সিঙ্ক হয় এবং অফলাইনে থাকলে সংরক্ষিত থাকে।",
+                    )
+                  : L(
+                      "Signed in · Your household syncs live across every family member’s device.",
+                      "লগইন করা · আপনার পরিবারের হিসাব সবার ডিভাইসে লাইভ সিঙ্ক হয়।",
+                    )
+                : native
+                  ? L(
+                      "Offline mode · Sign in above to sync with your shared family workspace.",
+                      "অফলাইন মোড · যৌথ পরিবারের সাথে সিঙ্ক করতে উপরে লগইন করুন।",
+                    )
+                  : L(
+                      "Guest mode · Sign in to save this household to your account and invite family members.",
+                      "গেস্ট মোড · হিসাব সংরক্ষণ ও পরিবারকে আমন্ত্রণ জানাতে লগইন করুন।",
+                    )}
             </p>
             {!native && (
               <>
@@ -1218,7 +1799,7 @@ export default function Planner({ native = false }: { native?: boolean }) {
                 )}
               </>
             )}
-            {b.demo && (
+            {b.demo && canReset && (
               <>
                 <button className="primary" onClick={() => open("start")}>
                   {L("Start my own budget", "নিজের বাজেট শুরু করুন")}
@@ -1308,10 +1889,12 @@ export default function Planner({ native = false }: { native?: boolean }) {
               </button>
             </div>
             {s.cats.map(bar)}
-            <button className="link" onClick={() => open("limit")}>
-              <Plus size={16} />
-              {L("Add category", "খাত যোগ করুন")}
-            </button>
+            {canStructure && (
+              <button className="link" onClick={() => open("limit")}>
+                <Plus size={16} />
+                {L("Add category", "খাত যোগ করুন")}
+              </button>
+            )}
             {b.transfers.length > 0 && (
               <>
                 <h3>{L("Transfer history", "স্থানান্তরের ইতিহাস")}</h3>
@@ -1378,14 +1961,21 @@ export default function Planner({ native = false }: { native?: boolean }) {
                 )}
               </p>
             )}
-            <button className="primary center" onClick={() => transfer(c.id)}>
-              <ArrowLeftRight size={18} />
-              {L("Move money here", "এই খাতে টাকা আনুন")}
-            </button>
-            <button className="link" onClick={() => open("limit", c.id)}>
-              <Pencil size={16} />
-              {L("Edit limit", "সীমা পরিবর্তন")}
-            </button>
+            {canStructure && (
+              <>
+                <button
+                  className="primary center"
+                  onClick={() => transfer(c.id)}
+                >
+                  <ArrowLeftRight size={18} />
+                  {L("Move money here", "এই খাতে টাকা আনুন")}
+                </button>
+                <button className="link" onClick={() => open("limit", c.id)}>
+                  <Pencil size={16} />
+                  {L("Edit limit", "সীমা পরিবর্তন")}
+                </button>
+              </>
+            )}
             <button
               className="link"
               onClick={() => add(undefined, undefined, c.id)}
@@ -1523,9 +2113,37 @@ export default function Planner({ native = false }: { native?: boolean }) {
               </svg>
             </span>
             <span>{title(b)}</span>
+            {auth?.authenticated && live && (
+              <span
+                className="live-dot"
+                title={L("Live family sync active", "লাইভ সিঙ্ক চালু")}
+              />
+            )}
             <ChevronDown size={15} />
           </button>
           <div className="row controls">
+            {auth?.authenticated && auth.user ? (
+              <button
+                className="acct-pill"
+                aria-label={L("Account & family", "অ্যাকাউন্ট ও পরিবার")}
+                onClick={() => open("family")}
+              >
+                <span className="acct-dot">
+                  {auth.user.name.slice(0, 1).toUpperCase()}
+                </span>
+              </button>
+            ) : (
+              <button
+                className="acct-signin"
+                onClick={() => {
+                  setAuthMode("login");
+                  open("auth");
+                }}
+              >
+                <LogIn size={15} />
+                <span>{L("Sign in", "লগইন")}</span>
+              </button>
+            )}
             <button
               onClick={() => {
                 localStorage.setItem("bn", bn ? "0" : "1");
@@ -1679,7 +2297,7 @@ export default function Planner({ native = false }: { native?: boolean }) {
                   {L("No purchases today.", "আজ কোনো খরচ নেই।")}
                 </p>
               )}
-              {b.demo && (
+              {b.demo && canReset && (
                 <button className="link sample" onClick={() => open("start")}>
                   {L(
                     "Sample household · Start my own budget",
