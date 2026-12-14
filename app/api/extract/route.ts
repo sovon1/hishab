@@ -143,9 +143,10 @@ export async function POST(req: NextRequest) {
         : { type: "audio" as const, data, mime_type: baseMime };
 
     const interaction = await ai.interactions.create({
-      model: "gemini-4-hydrogen",
+      model: "gemini-3.5-flash-lite",
       input: [{ type: "text", text: instruction }, mediaPart],
       store: false,
+      generation_config: { thinking_level: "minimal" },
       response_format: RESPONSE_FORMAT,
     });
 
