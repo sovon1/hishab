@@ -43,6 +43,7 @@ import {
   ReceiptText,
   Camera,
   Square,
+  FileText,
 } from "lucide-react";
 import {
   type Label,
@@ -56,6 +57,7 @@ import {
   apply,
 } from "../lib/budget";
 import { parse, digits } from "../lib/parse";
+import { exportPdfReport } from "../lib/report";
 import {
   connectHouseholdStream,
   createAuthApi,
@@ -2401,33 +2403,42 @@ export default function Planner({
                 <ChevronDown size={16} />
               </button>
               {!native && (
-                <button
-                  className="link"
-                  onClick={() =>
-                    download(
-                      [
+                <div className="row" style={{ gap: "14px" }}>
+                  <button
+                    className="link"
+                    onClick={() => exportPdfReport(b, bn)}
+                  >
+                    <FileText size={16} />
+                    {L("PDF report", "পিডিএফ")}
+                  </button>
+                  <button
+                    className="link"
+                    onClick={() =>
+                      download(
                         [
-                          L("Date", "তারিখ"),
-                          L("Note", "বিবরণ"),
-                          L("Category", "খাত"),
-                          L("Member", "সদস্য"),
-                          L("BDT", "টাকা"),
+                          [
+                            L("Date", "তারিখ"),
+                            L("Note", "বিবরণ"),
+                            L("Category", "খাত"),
+                            L("Member", "সদস্য"),
+                            L("BDT", "টাকা"),
+                          ],
+                          ...rows.map((r) => [
+                            r.date,
+                            desc(r),
+                            title(category(r.cat)),
+                            title(who(r.who)),
+                            String(r.val),
+                          ]),
                         ],
-                        ...rows.map((r) => [
-                          r.date,
-                          desc(r),
-                          title(category(r.cat)),
-                          title(who(r.who)),
-                          String(r.val),
-                        ]),
-                      ],
-                      b.date.slice(0, 7),
-                    )
-                  }
-                >
-                  <Download size={16} />
-                  CSV
-                </button>
+                        b.date.slice(0, 7),
+                      )
+                    }
+                  >
+                    <Download size={16} />
+                    CSV
+                  </button>
+                </div>
               )}
             </div>
             {line(
@@ -3122,6 +3133,16 @@ export default function Planner({
                 vi.unexpectedTotal,
               )}
             <div className="row ws-actions">
+              {!native && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => exportPdfReport(viewBudget, bn)}
+                >
+                  <FileText size={15} />
+                  {L("Download PDF report", "পিডিএফ রিপোর্ট")}
+                </button>
+              )}
               <a
                 className="link"
                 href={waHref}
