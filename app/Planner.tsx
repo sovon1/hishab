@@ -44,6 +44,7 @@ import {
   Camera,
   Square,
   FileText,
+  MessageSquareText,
 } from "lucide-react";
 import {
   type Label,
@@ -87,6 +88,7 @@ import {
   NewHouseholdSheet,
   WorkspacePanel,
 } from "./WorkspaceSheets";
+import { AdvisorSheet } from "./AdvisorSheet";
 
 const presets = [
   { en: "Rickshaw", bn: "রিকশা", val: 60, cat: "transport" },
@@ -2661,6 +2663,23 @@ export default function Planner({
               </button>
             )}
             {planLink}
+            {(!native || isNativeCloudSession(native)) && (
+              <button className="adv-entry" onClick={() => open("advisor")}>
+                <span className="adv-entry-ico" aria-hidden="true">
+                  <MessageSquareText size={17} />
+                </span>
+                <span>
+                  <b>{L("Hishab Advisor", "হিসাব পরামর্শক")}</b>
+                  <small>
+                    {L(
+                      "Analyze spending & ask questions about your budget",
+                      "আপনার খরচ বিশ্লেষণ ও বাজেট নিয়ে সরাসরি পরামর্শ নিন",
+                    )}
+                  </small>
+                </span>
+                <ChevronRight size={16} />
+              </button>
+            )}
             <button className="link" onClick={() => open("history")}>
               {L("Expense history", "খরচের ইতিহাস")}
               <ChevronRight size={16} />
@@ -2776,6 +2795,22 @@ export default function Planner({
         return [
           id ? L("Edit category", "খাত পরিবর্তন") : L("New category", "নতুন খাত"),
           configForm(),
+        ];
+      case "advisor":
+        return [
+          L("Hishab Advisor", "হিসাব পরামর্শক"),
+          <AdvisorSheet
+            key={b.version + "-" + b.date}
+            budget={b}
+            bn={bn}
+            native={native}
+            L={L}
+            money={money}
+            num={num}
+            title={title}
+            onNavigate={(target) => open(target)}
+            onDownloadPdf={() => exportPdfReport(b, bn)}
+          />,
         ];
       case "budgets":
         return [
@@ -3132,6 +3167,27 @@ export default function Planner({
                 ),
                 vi.unexpectedTotal,
               )}
+            {(!native || isNativeCloudSession(native)) && (
+              <button
+                type="button"
+                className="adv-entry"
+                onClick={() => open("advisor")}
+              >
+                <span className="adv-entry-ico" aria-hidden="true">
+                  <MessageSquareText size={17} />
+                </span>
+                <span>
+                  <b>{L("Ask Hishab Advisor", "হিসাব পরামর্শককে জিজ্ঞাসা করুন")}</b>
+                  <small>
+                    {L(
+                      "Chat about your spending pace, savings & where to cut back",
+                      "খরচের গতি, সঞ্চয় ও কোথায় কমানো যাবে তা নিয়ে কথা বলুন",
+                    )}
+                  </small>
+                </span>
+                <ChevronRight size={16} />
+              </button>
+            )}
             <div className="row ws-actions">
               {!native && (
                 <button
