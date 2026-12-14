@@ -2058,3 +2058,17 @@ button.risk {
     border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   }
 }
+
+button.close.risk {
+  background: color-mix(in srgb, var(--danger) 16%, var(--soft));
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 35%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}

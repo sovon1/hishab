@@ -907,18 +907,63 @@ export default function Planner({
       URL.revokeObjectURL(imgUrl);
     }
   }
+  async function blobToWavBase64(blob: Blob): Promise<string> {
+    const arr = await blob.arrayBuffer();
+    const ctx = new AudioContext();
+    try {
+      const decoded = await ctx.decodeAudioData(arr.slice(0));
+      const targetRate = 16000;
+      const ratio = decoded.sampleRate / targetRate;
+      const src = decoded.getChannelData(0);
+      const length = Math.max(1, Math.floor(src.length / ratio));
+      const pcm = new Int16Array(length);
+      for (let i = 0; i < length; i++) {
+        const s = Math.max(-1, Math.min(1, src[Math.floor(i * ratio)] || 0));
+        pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+      const buf = new ArrayBuffer(44 + pcm.byteLength);
+      const view = new DataView(buf);
+      const writeStr = (off: number, str: string) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+      };
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + pcm.byteLength, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, targetRate, true);
+      view.setUint32(28, targetRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, pcm.byteLength, true);
+      new Int16Array(buf, 44).set(pcm);
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      return btoa(bin);
+    } finally {
+      void ctx.close().catch(() => {});
+    }
+  }
   async function runExtract(
-    kind: "image" | "audio",
-    data: string,
-    mimeType: string,
+    kind: "image" | "audio" | "text",
+    data?: string,
+    mimeType?: string,
+    text?: string,
   ) {
     setError("");
-    setScanning(kind);
+    setScanning(kind === "image" ? "image" : "audio");
     try {
       const res = await extractApi.extract({
         kind,
-        mimeType,
-        data,
+        ...(mimeType ? { mimeType } : {}),
+        ...(data ? { data } : {}),
+        ...(text ? { text } : {}),
         locale: bn ? "bn" : "en",
         categories: b.categories.map(({ id: cid, en, bn: bname }) => ({
           id: cid,
@@ -972,7 +1017,7 @@ export default function Planner({
       setError("");
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
+          audio: { echoCancellation: true, noiseSuppression: true },
         });
         const mime = [
           "audio/webm;codecs=opus",
@@ -985,11 +1030,50 @@ export default function Planner({
           : new MediaRecorder(stream);
         recorder.current = mr;
         recordChunks.current = [];
+        let silenceMonitor: ReturnType<typeof setInterval> | null = null;
+        let audioCtx: AudioContext | null = null;
+        try {
+          audioCtx = new AudioContext();
+          const source = audioCtx.createMediaStreamSource(stream);
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 512;
+          source.connect(analyser);
+          const buf = new Uint8Array(analyser.fftSize);
+          let heardSpeech = false;
+          let silentSince = 0;
+          silenceMonitor = setInterval(() => {
+            if (mr.state !== "recording") return;
+            analyser.getByteTimeDomainData(buf);
+            let sum = 0;
+            for (let i = 0; i < buf.length; i++) {
+              const v = (buf[i] - 128) / 128;
+              sum += v * v;
+            }
+            const rms = Math.sqrt(sum / buf.length);
+            if (rms > 0.028) {
+              heardSpeech = true;
+              silentSince = 0;
+            } else if (heardSpeech) {
+              if (!silentSince) silentSince = Date.now();
+              else if (Date.now() - silentSince > 1500) {
+                mr.stop();
+              }
+            }
+          }, 150);
+        } catch {
+          // Proceed without auto-silence detection if AudioContext is unavailable.
+        }
         mr.ondataavailable = (ev) => {
           if (ev.data.size > 0) recordChunks.current.push(ev.data);
         };
         mr.onstop = () => {
           setRecording(false);
+          if (silenceMonitor) clearInterval(silenceMonitor);
+          if (audioCtx) void audioCtx.close().catch(() => {});
+          if (recordTimer.current) {
+            clearTimeout(recordTimer.current);
+            recordTimer.current = null;
+          }
           stream.getTracks().forEach((tr) => tr.stop());
           const chunks = recordChunks.current;
           recordChunks.current = [];
@@ -997,23 +1081,28 @@ export default function Planner({
           const actualMime = (mr.mimeType || mime || "audio/webm").split(";")[0];
           const blob = new Blob(chunks, { type: actualMime });
           if (blob.size < 400) return;
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            const result = String(reader.result || "");
-            const b64 = result.split(",")[1];
-            if (b64) void runExtract("audio", b64, actualMime);
-          };
-          reader.readAsDataURL(blob);
+          setScanning("audio");
+          void blobToWavBase64(blob)
+            .then((wavB64) => runExtract("audio", wavB64, "audio/wav"))
+            .catch(() => {
+              const reader = new FileReader();
+              reader.onloadend = () => {
+                const result = String(reader.result || "");
+                const b64 = result.split(",")[1];
+                if (b64) void runExtract("audio", b64, actualMime);
+                else setScanning("");
+              };
+              reader.readAsDataURL(blob);
+            });
         };
         setRecording(true);
-        mr.start();
+        mr.start(250);
         recordTimer.current = setTimeout(() => {
           if (mr.state === "recording") mr.stop();
-        }, 15000);
+        }, 12000);
         return;
       } catch {
         setRecording(false);
-        // Fall through to browser Web Speech API if available.
       }
     }
     speech();
@@ -1337,7 +1426,17 @@ export default function Planner({
   }
   function submitExpense(e: FormEvent) {
     e.preventDefault();
-    if (!found.val) return;
+    if (!found.val) {
+      if (
+        !editing &&
+        query.trim().length >= 3 &&
+        !offline &&
+        (!native || isNativeCloudSession(native))
+      ) {
+        void runExtract("text", undefined, undefined, query.trim());
+      }
+      return;
+    }
     const entry = {
       id: editing?.id || uid(),
       cat,

@@ -350,9 +350,10 @@ export type ExtractedExpense = {
 export function createExtractApi(native: boolean) {
   return {
     extract: (payload: {
-      kind: "image" | "audio";
-      mimeType: string;
-      data: string;
+      kind: "image" | "audio" | "text";
+      mimeType?: string;
+      data?: string;
+      text?: string;
       locale: "en" | "bn";
       categories: { id: string; en: string; bn: string }[];
       members: { id: string; en: string; bn: string }[];

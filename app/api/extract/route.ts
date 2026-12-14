@@ -22,11 +22,12 @@ const ALLOWED_IMAGE_MIMES = new Set([
 ]);
 
 const ALLOWED_AUDIO_MIMES = new Set([
+  "audio/wav",
+  "audio/x-wav",
   "audio/webm",
   "audio/mp4",
   "audio/mpeg",
   "audio/ogg",
-  "audio/wav",
   "audio/aac",
   "audio/x-m4a",
 ]);
@@ -38,9 +39,10 @@ const labelItem = z.object({
 });
 
 const requestSchema = z.object({
-  kind: z.enum(["image", "audio"]),
-  mimeType: z.string().trim().min(3).max(64),
-  data: z.string().min(16).max(6_500_000),
+  kind: z.enum(["image", "audio", "text"]),
+  mimeType: z.string().trim().min(3).max(64).optional(),
+  data: z.string().min(16).max(6_500_000).optional(),
+  text: z.string().trim().min(1).max(600).optional(),
   locale: z.enum(["en", "bn"]).default("en"),
   categories: z.array(labelItem).min(1).max(30),
   members: z.array(labelItem).min(1).max(30),
@@ -92,7 +94,6 @@ export async function POST(req: NextRequest) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return jsonError("extract_unavailable", 503, req);
 
-  // Require either an authenticated household session or an active guest cookie.
   const session = await getSessionContext(extractSessionToken(req));
   const guest = req.cookies.get(GUEST_COOKIE)?.value;
   if (!session && (!guest || !/^[a-f0-9]{64}$/.test(guest))) {
@@ -102,13 +103,19 @@ export async function POST(req: NextRequest) {
   const parsed = requestSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return jsonError("invalid", 400, req);
 
-  const { kind, data, locale, categories, members } = parsed.data;
-  const baseMime = parsed.data.mimeType.split(";")[0].trim().toLowerCase();
-  const allowed =
-    kind === "image"
-      ? ALLOWED_IMAGE_MIMES.has(baseMime)
-      : ALLOWED_AUDIO_MIMES.has(baseMime);
-  if (!allowed) return jsonError("invalid", 400, req);
+  const { kind, data, text, locale, categories, members } = parsed.data;
+  const baseMime = (parsed.data.mimeType || "").split(";")[0].trim().toLowerCase();
+
+  if (kind === "text") {
+    if (!text) return jsonError("invalid", 400, req);
+  } else {
+    if (!data || !baseMime) return jsonError("invalid", 400, req);
+    const allowed =
+      kind === "image"
+        ? ALLOWED_IMAGE_MIMES.has(baseMime)
+        : ALLOWED_AUDIO_MIMES.has(baseMime);
+    if (!allowed) return jsonError("invalid", 400, req);
+  }
 
   const catList = categories
     .map((c) => `${c.id} (${c.en} / ${c.bn})`)
@@ -121,30 +128,35 @@ export async function POST(req: NextRequest) {
     "You extract household expense line items for a Bangladeshi family budgeting app (currency: BDT / Taka).",
     kind === "image"
       ? "The user took a photo of a handwritten note, bazar list, cash memo, or receipt (may be in Bangla, English, or Banglish)."
-      : "The user spoke one or more household expenses (may be in Bangla, English, or Banglish).",
+      : "The user spoke or typed one or more household expenses (may be in Bangla, English, or Banglish).",
     `Valid category IDs: ${catList}.`,
     `Valid member IDs: ${memberList}.`,
     "Rules:",
     "- Extract every distinct purchased item with its whole-number Taka amount (round to nearest integer, > 0).",
     "- If a receipt shows a grand total AND individual line items, return the individual items (not the duplicate grand total). If only a total is legible, return that single total item.",
-    "- Convert Bangla digits (০-৯) and spoken Bangla numbers (e.g. দেড়শ=150, চারশো=400, পাঁচশো=500, হাজার=1000) to integers.",
+    "- Convert Bangla digits (০-৯) and spoken Bangla numbers (e.g. দেড়শ=150, আড়াইশো=250, চারশো=400, পাঁচশো=500, হাজার=1000) to integers.",
     `- Write each concise item note in ${locale === "bn" ? "Bangla" : "English"} (max 40 chars).`,
     "- Pick the best matching category ID from the valid list (use 'other' if unsure).",
     "- Only set 'who' to a valid member ID if a family member is explicitly mentioned; otherwise omit it.",
     "- Set 'unexpected': true only for clearly unplanned emergencies (sudden medicine/hospital, urgent repair, etc.).",
-    "- If nothing legible/audible looks like an expense, return {\"items\": []}.",
+    '- If nothing legible/audible looks like an expense, return {"items": []}.',
   ].join("\n");
 
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const mediaPart =
-      kind === "image"
-        ? { type: "image" as const, data, mime_type: baseMime }
-        : { type: "audio" as const, data, mime_type: baseMime };
+    const input =
+      kind === "text"
+        ? [{ type: "text" as const, text: `${instruction}\n\nUser input: ${text}` }]
+        : [
+            { type: "text" as const, text: instruction },
+            kind === "image"
+              ? { type: "image" as const, data: data!, mime_type: baseMime }
+              : { type: "audio" as const, data: data!, mime_type: baseMime },
+          ];
 
     const interaction = await ai.interactions.create({
       model: "gemini-3.5-flash-lite",
-      input: [{ type: "text", text: instruction }, mediaPart],
+      input,
       store: false,
       generation_config: { thinking_level: "minimal" },
       response_format: RESPONSE_FORMAT,
