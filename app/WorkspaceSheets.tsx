@@ -153,7 +153,43 @@ export function AuthSheet({
         </button>
       </div>
 
-      {!native && (
+      {native ? (
+        <>
+          <button
+            type="button"
+            className="ws-google"
+            disabled={busy}
+            onClick={() => {
+              const cleaned = (urlInput || serverUrl || "https://family-hishab.vercel.app")
+                .trim()
+                .replace(/\/+$/, "");
+              onSaveServerUrl(cleaned);
+              const inv = inviteCode.trim();
+              const target =
+                cleaned +
+                "/mobile-auth" +
+                (inv ? "?invite=" + encodeURIComponent(inv) : "");
+              const bridge = (
+                window as Window & {
+                  HishabNative?: { openExternalAuth?: (u: string) => void };
+                }
+              ).HishabNative;
+              if (bridge?.openExternalAuth) {
+                bridge.openExternalAuth(target);
+              } else {
+                window.open(target, "_blank", "noopener,noreferrer");
+              }
+            }}
+          >
+            <GoogleMark />
+            <span>{L("Continue with Google", "গুগল দিয়ে চালিয়ে যান")}</span>
+          </button>
+
+          <div className="ws-divider">
+            <span>{L("or with email", "অথবা ইমেইল দিয়ে")}</span>
+          </div>
+        </>
+      ) : (
         <>
           {onClerkSignIn ? (
             <button

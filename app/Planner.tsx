@@ -68,6 +68,7 @@ import {
   getServerUrl,
   isNativeCloudSession,
   request,
+  setMobileToken,
   setServerUrl,
   storageKey,
   type AuthState,
@@ -484,11 +485,38 @@ export default function Planner({
       window.addEventListener("beforeinstallprompt", ready);
       window.addEventListener("appinstalled", onInstalled);
     }
+    const onNativeAuth = (e: Event) => {
+      const token = (e as CustomEvent<string>).detail;
+      if (!native || !token || !/^[a-f0-9]{64}$/.test(token)) return;
+      setMobileToken(token);
+      void authApi
+        .me()
+        .then(async (state) => {
+          setAuth(state);
+          if (state.authenticated) {
+            await refreshWorkspace(state);
+            const fresh = await request(true);
+            remember(fresh);
+            setStack([]);
+            setToast({
+              msg: L(
+                `Signed in as ${state.user?.name ?? ""}`,
+                `${state.user?.name ?? ""} হিসেবে লগইন হয়েছে`,
+              ),
+            });
+          }
+        })
+        .catch(() => {
+          setError("google_failed");
+        });
+    };
+    window.addEventListener("hishab-auth", onNativeAuth);
     window.addEventListener("online", reconnect);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.removeEventListener("beforeinstallprompt", ready);
       window.removeEventListener("appinstalled", onInstalled);
+      window.removeEventListener("hishab-auth", onNativeAuth);
       window.removeEventListener("online", reconnect);
       document.removeEventListener("visibilitychange", onVisible);
       mic.current?.abort();

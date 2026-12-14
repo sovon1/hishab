@@ -7,6 +7,7 @@ import { publishHousehold } from "../../../../lib/events";
 import {
   cookieOptions,
   GUEST_COOKIE,
+  isAndroidClient,
   jsonError,
   jsonOk,
   SESSION_COOKIE,
@@ -77,6 +78,7 @@ export async function POST(req: NextRequest) {
         role: context.role,
         memberId: context.memberId,
         households: context.households,
+        ...(isAndroidClient(req) ? { sessionToken } : {}),
       },
       200,
       req,
