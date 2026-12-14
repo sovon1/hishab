@@ -470,7 +470,7 @@ nav .add {
   min-width: 0;
 }
 .sheet select {
-  display: block;
+  display: inline-block;
   font-size: 16px;
   color: var(--ink);
   margin-top: 6px;
@@ -1772,12 +1772,14 @@ button.risk {
 }
 /* Polish: select alignment, checkbox row gap, dark card border, clean ledger scroll */
 .sheet select {
+  display: inline-block;
   appearance: none;
   -webkit-appearance: none;
   height: 50px;
   padding: 0 36px 0 12px;
   line-height: 48px;
   white-space: nowrap;
+  overflow: hidden;
   text-overflow: ellipsis;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23556e67' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -1821,28 +1823,34 @@ button.risk {
   .night .budget-panel {
     border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   }
-  dialog.sheet[data-page="history"] {
+  dialog.sheet[data-page="history"][open] {
+    display: block;
     padding: 0;
     overflow: hidden;
     max-height: 86dvh;
   }
   dialog.sheet[data-page="history"] .sheetbody {
-    display: flex;
-    flex-direction: column;
+    display: block;
     max-height: 86dvh;
-    padding: 22px 26px 24px;
-    overflow: hidden;
-  }
-  dialog.sheet[data-page="history"] fieldset {
+    padding: 0 26px 24px;
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-width: thin;
-    padding-right: 4px;
+  }
+  dialog.sheet[data-page="history"] .sheetbody > .spread {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background: var(--bg);
+    padding: 20px 0 8px;
+  }
+  dialog.sheet[data-page="history"] fieldset {
+    overflow: visible;
   }
   dialog[data-page="history"] fieldset > input {
     height: 50px;
   }
   dialog[data-page="history"] .ledger-head {
-    top: 0;
+    top: 72px;
   }
 }
