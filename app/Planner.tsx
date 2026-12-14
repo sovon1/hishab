@@ -155,8 +155,8 @@ const errors: Record<string, [string, string]> = {
     "লগইনের জন্য গুগল ইমেইল যাচাই করা থাকতে হবে।",
   ],
   no_server: [
-    "Enter your Daybreak server URL to connect.",
-    "সংযুক্ত হতে ডেব্রেক সার্ভারের লিংক দিন।",
+    "Enter your Hishab server URL to connect.",
+    "সংযুক্ত হতে হিসাব সার্ভারের লিংক দিন।",
   ],
 };
 const readNumber = (value: string) =>
@@ -204,7 +204,17 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => Speech;
 };
 let firstLoad: Promise<Budget> | undefined;
-export default function Planner({ native = false }: { native?: boolean }) {
+export default function Planner({
+  native = false,
+  clerkUserId = null,
+  onClerkSignIn,
+  onClerkSignOut,
+}: {
+  native?: boolean;
+  clerkUserId?: string | null;
+  onClerkSignIn?: () => void;
+  onClerkSignOut?: () => Promise<void>;
+}) {
   const [data, setData] = useState<Budget>(),
     [bn, setBn] = useState(false),
     [night, setNight] = useState(false);
@@ -242,7 +252,9 @@ export default function Planner({ native = false }: { native?: boolean }) {
     dialog = useRef<HTMLDialogElement>(null),
     scroller = useRef<HTMLDivElement>(null),
     locked = useRef(false),
-    dataVersionRef = useRef<number>(-1);
+    dataVersionRef = useRef<number>(-1),
+    clerkInviteRef = useRef<string | undefined>(undefined),
+    clerkSyncedRef = useRef<string | null>(null);
   const current = stack.at(-1),
     page = current?.page,
     id = current?.id;
@@ -476,6 +488,36 @@ export default function Planner({ native = false }: { native?: boolean }) {
     }
   }, [native, page, auth?.authenticated, auth?.activeHouseholdId]);
   useEffect(() => {
+    if (native || !clerkUserId || !auth) return;
+    if (auth.authenticated || clerkSyncedRef.current === clerkUserId) return;
+    clerkSyncedRef.current = clerkUserId;
+    const inviteCode = clerkInviteRef.current || pendingInvite?.code;
+    clerkInviteRef.current = undefined;
+    void authApi
+      .clerkSync(inviteCode)
+      .then(async (nextAuth) => {
+        const merged = {
+          ...nextAuth,
+          googleEnabled: auth.googleEnabled,
+        };
+        setAuth(merged);
+        setPendingInvite(null);
+        await refreshWorkspace(merged);
+        const fresh = await request(native);
+        remember(fresh);
+        setStack([]);
+        setToast({
+          msg: L(
+            `Signed in as ${nextAuth.user?.name ?? ""}`,
+            `${nextAuth.user?.name ?? ""} হিসেবে লগইন হয়েছে`,
+          ),
+        });
+      })
+      .catch(() => {
+        clerkSyncedRef.current = null;
+      });
+  }, [native, clerkUserId, auth?.authenticated, pendingInvite?.code]);
+  useEffect(() => {
     const timer = setInterval(() => {
       if (data && !page && data.date !== dayInDhaka()) void load();
     }, 30000);
@@ -533,7 +575,7 @@ export default function Planner({ native = false }: { native?: boolean }) {
       <main className="phone a center">
         <div className="loading">
           <img src="/icon.png" width="62" height="62" alt="" />
-          <h2>Daybreak</h2>
+          <h2>Hishab</h2>
           {error ? (
             <>
               <p>{L(...errors.database)}</p>
@@ -720,8 +762,12 @@ export default function Planner({ native = false }: { native?: boolean }) {
   }
   async function handleLogout() {
     await runWorkspaceAction(
-      () => authApi.logout(),
       async () => {
+        await authApi.logout();
+        await onClerkSignOut?.();
+      },
+      async () => {
+        clerkSyncedRef.current = null;
         setAuth((prev) => ({
           authenticated: false,
           googleEnabled: prev?.googleEnabled ?? false,
@@ -1414,6 +1460,15 @@ export default function Planner({ native = false }: { native?: boolean }) {
             busy={busy}
             native={native}
             googleEnabled={auth?.googleEnabled ?? false}
+            onClerkSignIn={
+              onClerkSignIn
+                ? (inviteCode?: string) => {
+                    clerkInviteRef.current = inviteCode;
+                    setStack([]);
+                    onClerkSignIn();
+                  }
+                : undefined
+            }
             serverUrl={serverUrl}
             onSaveServerUrl={(u) => setServerUrlState(setServerUrl(u))}
             initialMode={authMode}
@@ -1758,7 +1813,7 @@ export default function Planner({ native = false }: { native?: boolean }) {
               {L("Expense history", "খরচের ইতিহাস")}
               <ChevronRight size={16} />
             </button>
-            <h3>{L("Daybreak", "ডেব্রেক")}</h3>
+            <h3>{L("Hishab", "হিসাব")}</h3>
             <p className="muted">
               {auth?.authenticated
                 ? native
@@ -1782,7 +1837,11 @@ export default function Planner({ native = false }: { native?: boolean }) {
             </p>
             {!native && (
               <>
-                <a className="link" href="/downloads/daybreak.apk" download>
+                <a
+                  className="link"
+                  href="/downloads/daybreak.apk"
+                  download="Hishab.apk"
+                >
                   <Download size={17} />
                   {L("Download Android APK", "অ্যান্ড্রয়েড অ্যাপ ডাউনলোড")}
                 </a>

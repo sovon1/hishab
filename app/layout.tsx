@@ -1,6 +1,8 @@
-﻿import "./globals.css";
+﻿import { ClerkProvider } from "@clerk/nextjs";
+import "./globals.css";
+
 export const metadata = {
-  title: "Daybreak · Family budget",
+  title: "Hishab · Family budget",
   description: "Everyday family budgeting in Bangla and English",
   manifest: "/manifest.webmanifest",
   icons: { icon: "/icon.png", apple: "/icon.png" },
@@ -17,9 +19,12 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const hasClerk = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        {hasClerk ? <ClerkProvider>{children}</ClerkProvider> : children}
+      </body>
     </html>
   );
 }

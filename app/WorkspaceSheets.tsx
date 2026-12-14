@@ -62,6 +62,7 @@ export function AuthSheet({
   busy,
   native,
   googleEnabled,
+  onClerkSignIn,
   serverUrl,
   onSaveServerUrl,
   initialMode,
@@ -73,6 +74,7 @@ export function AuthSheet({
   busy: boolean;
   native: boolean;
   googleEnabled: boolean;
+  onClerkSignIn?: (inviteCode?: string) => void;
   serverUrl: string;
   onSaveServerUrl: (url: string) => void;
   initialMode?: "login" | "register";
@@ -153,7 +155,17 @@ export function AuthSheet({
 
       {!native && (
         <>
-          {googleEnabled ? (
+          {onClerkSignIn ? (
+            <button
+              type="button"
+              className="ws-google"
+              disabled={busy}
+              onClick={() => onClerkSignIn(inviteCode.trim() || undefined)}
+            >
+              <GoogleMark />
+              <span>{L("Continue with Google", "গুগল দিয়ে চালিয়ে যান")}</span>
+            </button>
+          ) : googleEnabled ? (
             <a className="ws-google" href={googleHref}>
               <GoogleMark />
               <span>{L("Continue with Google", "গুগল দিয়ে চালিয়ে যান")}</span>
@@ -166,8 +178,8 @@ export function AuthSheet({
               </div>
               <small>
                 {L(
-                  "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env to enable Google OAuth.",
-                  "গুগল লগইন চালু করতে .env-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET যোগ করুন।",
+                  "Add Clerk or Google OAuth keys in .env to enable Google sign-in.",
+                  "গুগল লগইন চালু করতে .env-এ Clerk বা Google OAuth কী যোগ করুন।",
                 )}
               </small>
             </div>
@@ -186,7 +198,7 @@ export function AuthSheet({
             <input
               type="url"
               required
-              placeholder="https://hishab-weld.vercel.app"
+              placeholder="https://family-hishab.vercel.app"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
             />

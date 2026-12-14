@@ -371,6 +371,11 @@ export function createAuthApi(native: boolean) {
       }
       return { ok: true };
     },
+    clerkSync: (inviteCode?: string) =>
+      apiJson<AuthState>(native, "/api/auth/clerk-sync", {
+        method: "POST",
+        body: JSON.stringify({ inviteCode: inviteCode || undefined }),
+      }),
   };
 }
 
@@ -543,7 +548,7 @@ export function download(data: string[][], month: string) {
     ),
     a = document.createElement("a");
   a.href = url;
-  a.download = "Daybreak-" + month + ".csv";
+  a.download = "Hishab-" + month + ".csv";
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

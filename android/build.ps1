@@ -14,7 +14,7 @@ foreach($dir in @("assets","res\drawable","classes","dex")){New-Item -ItemType D
 Copy-Item app/globals.css,android/index.html,public/day.svg,public/night.svg,public/icon.png "$out\assets"
 Copy-Item public/fonts "$out\assets" -Recurse
 Copy-Item public/icon.png "$out\res\drawable"
-$apiUrl = if($env:DAYBREAK_API_URL){ $env:DAYBREAK_API_URL }elseif($env:NEXT_PUBLIC_APP_URL){ $env:NEXT_PUBLIC_APP_URL }else{ "https://hishab-weld.vercel.app" }
+$apiUrl = if($env:DAYBREAK_API_URL){ $env:DAYBREAK_API_URL }elseif($env:NEXT_PUBLIC_APP_URL){ $env:NEXT_PUBLIC_APP_URL }else{ "https://family-hishab.vercel.app" }
 $apiDefine = "--define:__DAYBREAK_API_URL__='$apiUrl'"
 Invoke-CheckedTool "node_modules\.bin\esbuild.cmd" @("android/index.tsx","--bundle","--minify","--jsx=automatic","--target=chrome100",$apiDefine,"--outfile=$out\assets\app.js")
 Invoke-CheckedTool "$java\javac.exe" @("--release","8","-encoding","UTF-8","-cp",$jar,"-d","$out\classes","android\MainActivity.java")

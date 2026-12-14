@@ -1,5 +1,11 @@
 import { createClient } from "@libsql/client";
 
+try {
+  process.loadEnvFile(".env.local");
+} catch {
+  // .env.local is optional if env vars are set in the shell
+}
+
 async function main() {
   const sourceUrl = process.env.LOCAL_DATABASE_URL || "file:./daybreak.db";
   const targetUrl = process.env.DATABASE_URL || process.env.TURSO_DATABASE_URL;
