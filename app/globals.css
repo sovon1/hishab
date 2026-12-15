@@ -324,8 +324,6 @@ nav .add {
   width: 100%;
   height: 123px;
   margin-top: -17px;
-  object-fit: cover;
-  object-position: center bottom;
   pointer-events: none;
 }
 .sky .big {
