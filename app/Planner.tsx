@@ -1729,14 +1729,6 @@ export default function Planner({
               stroke="var(--bg)"
               strokeWidth="2"
             />
-            {wide && (
-              <path
-                d={`M${x(t.day)} ${y(t.spent)}h0.01`}
-                stroke="var(--accent)"
-                strokeLinecap="round"
-                strokeWidth="10"
-              />
-            )}
             {!wide && (
               <text y="14" fill="var(--accent)" fontSize="13" fontWeight="600">
                 {money(t.spent)} {L("spent", "খরচ")}
@@ -1752,6 +1744,7 @@ export default function Planner({
             }}
           >
             <span className="plot-pulse" />
+            {wide && <span className="plot-dot" />}
             <svg
               className="plot-boat"
               width="20"
@@ -3652,28 +3645,24 @@ export default function Planner({
           title={L("Ask Hishab Advisor", "হিসাব পরামর্শক")}
           onClick={() => open("advisor")}
         >
-          <svg className="adv-doodle" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <svg
+            className="adv-doodle"
+            width="24"
+            height="24"
+            viewBox="0 0 32 32"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
             <g className="adv-doodle-bubble">
-              <rect
-                x="5"
-                y="6"
-                width="22"
-                height="17"
-                rx="7"
-                stroke="currentColor"
-                strokeWidth="2.2"
-              />
-              <path
-                d="M11 23l-2.5 3.5L15 23"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinejoin="round"
-              />
-              <g className="adv-doodle-eyes">
-                <circle cx="12.5" cy="14.5" r="1.6" fill="currentColor" />
-                <circle cx="19.5" cy="14.5" r="1.6" fill="currentColor" />
-              </g>
+              <path d="M5 15.4C4.9 10 9.4 6.9 15.6 7c6.2 0 10.6 3.4 10.4 8.8-.2 5.4-5.1 8.3-11.2 8.1l-5.7 3 .8-4.1C6.8 21.2 5.1 18.7 5 15.4Z" />
+              <path className="adv-doodle-eyes" d="M11.4 14v1.2m8-1.4V15" />
+              <path d="M12.9 17.7c1.3 2 3.6 2.1 5.1-.1" />
             </g>
+            <path className="adv-doodle-rays" d="m24.4 5.6 1-2.3m1.9 4.9 2.3-1" />
           </svg>
           <span className="adv-fab-label">{L("Advisor", "পরামর্শক")}</span>
         </button>

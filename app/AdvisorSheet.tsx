@@ -232,28 +232,23 @@ export function AdvisorSheet({
     <div className="adv-shell">
       <div className="adv-head">
         <div className="adv-brand" aria-hidden="true">
-          <svg className="adv-doodle" viewBox="0 0 32 32" fill="none">
+          <svg
+            className="adv-doodle"
+            width="26"
+            height="26"
+            viewBox="0 0 32 32"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
             <g className="adv-doodle-bubble">
-              <rect
-                x="5"
-                y="6"
-                width="22"
-                height="17"
-                rx="7"
-                stroke="currentColor"
-                strokeWidth="2"
-              />
-              <path
-                d="M11 23l-2.5 3.5L15 23"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinejoin="round"
-              />
-              <g className="adv-doodle-eyes">
-                <circle cx="12.5" cy="14.5" r="1.5" fill="currentColor" />
-                <circle cx="19.5" cy="14.5" r="1.5" fill="currentColor" />
-              </g>
+              <path d="M5 15.4C4.9 10 9.4 6.9 15.6 7c6.2 0 10.6 3.4 10.4 8.8-.2 5.4-5.1 8.3-11.2 8.1l-5.7 3 .8-4.1C6.8 21.2 5.1 18.7 5 15.4Z" />
+              <path className="adv-doodle-eyes" d="M11.4 14v1.2m8-1.4V15" />
+              <path d="M12.9 17.7c1.3 2 3.6 2.1 5.1-.1" />
             </g>
+            <path className="adv-doodle-rays" d="m24.4 5.6 1-2.3m1.9 4.9 2.3-1" />
           </svg>
         </div>
         <div className="adv-id">

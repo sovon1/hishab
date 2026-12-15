@@ -324,6 +324,8 @@ nav .add {
   width: 100%;
   height: 123px;
   margin-top: -17px;
+  object-fit: cover;
+  object-position: center bottom;
   pointer-events: none;
 }
 .sky .big {
@@ -1890,6 +1892,16 @@ button.risk {
   opacity: 0;
   animation: water-ring 2.8s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
 }
+.plot-dot {
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+  border: 2px solid var(--bg);
+}
 .plot-boat {
   position: absolute;
   left: -10px;
@@ -2141,6 +2153,8 @@ button.close.risk {
 .adv-doodle {
   width: 26px;
   height: 26px;
+  flex: none;
+  aspect-ratio: 1;
 }
 .adv-doodle-bubble,
 .adv-doodle-eyes {
@@ -2154,6 +2168,13 @@ button.close.risk {
   .adv-doodle-eyes {
     animation: adv-blink 5.2s ease-in-out infinite;
   }
+  .adv-doodle-rays {
+    animation: adv-rays 5.2s ease-in-out infinite;
+  }
+}
+@keyframes adv-rays {
+  0%, 29%, 100% { opacity: 0.48; }
+  10%, 19% { opacity: 1; }
 }
 @keyframes adv-hello {
   0%, 28%, 100% { transform: none; }
@@ -2407,12 +2428,15 @@ button.close.risk {
 .adv-fab .adv-doodle {
   width: 24px;
   height: 24px;
+  min-width: 24px;
+  flex: none;
 }
 .adv-fab-label {
   display: none;
   font-size: 13.5px;
   font-weight: 650;
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 @media (min-width: 820px) {
   .adv-fab {
